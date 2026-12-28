@@ -24,14 +24,11 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const transcript = await transcribeAudio(
-        buffer,
-        file.type || 'audio/webm',
-        file.name || 'audio.webm',
-        req.signal
+      const transcript = await transcribeAudio(file, req.signal);
+      return NextResponse.json(
+        { transcript },
+        { headers: { 'Cache-Control': 'private, no-store' } }
       );
-      return NextResponse.json({ transcript });
     }
 
     if (mode === 'tts') {
@@ -44,8 +41,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const audioBase64 = await synthesizeSpeech(text, req.signal);
-      return NextResponse.json({ audio: audioBase64 });
+      return await synthesizeSpeech(text, req.signal);
     }
 
     return NextResponse.json(

@@ -1,9 +1,48 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Copy,
+  LoaderCircle,
+} from 'lucide-react';
 import { usePlan } from '@/lib/chatgpt/provider';
+import { OpenAIIcon } from './brand';
 
-export function SignIn({ className }: { className: string }) {
+function DeviceCode({ code }: { code: string }) {
+  const value = useRef<HTMLElement>(null);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setStatus('copied');
+    } catch {
+      if (value.current)
+        window.getSelection()?.selectAllChildren(value.current);
+      setStatus('manual');
+    }
+  }
+  return (
+    <>
+      <div className="device-code">
+        <code ref={value}>{code}</code>
+        <button type="button" onClick={copy} aria-label="Copy code">
+          {status === 'copied' ? <Check size={16} /> : <Copy size={16} />}
+          <span role="status">{status === 'copied' ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      {status === 'manual' && (
+        <p role="status">
+          Copy the selected code using your keyboard or device menu.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function SignIn() {
   const { challenge, busy, signIn, cancel } = usePlan();
   const dialog = useRef<HTMLDialogElement>(null);
   return (
@@ -11,23 +50,23 @@ export function SignIn({ className }: { className: string }) {
       <button
         type="button"
         aria-describedby="chatgpt-privacy"
-        className={className}
+        className="primary connect"
         disabled={busy}
         onClick={() => dialog.current?.showModal()}
       >
-        {busy ? 'Connecting…' : 'Continue with ChatGPT'}
+        <OpenAIIcon size={23} />
+        {busy ? 'Connecting…' : 'Continue with ChatGPT'}{' '}
+        <ArrowRight size={19} />
       </button>
       <dialog
         ref={dialog}
         aria-labelledby="chatgpt-title"
         onCancel={cancel}
-        className="m-auto max-h-[90dvh] w-[min(90vw,24rem)] rounded-2xl border border-white/15 bg-[#151515] p-6 text-left text-sm leading-6 text-zinc-300 backdrop:bg-black/75"
+        className="modal"
       >
-        <h2
-          id="chatgpt-title"
-          className="mb-3 text-lg font-semibold text-white"
-        >
-          Connect AI Interviewer
+        <OpenAIIcon size={32} />
+        <h2 id="chatgpt-title">
+          {challenge ? 'Enter your code' : 'Connect to ChatGPT'}
         </h2>
         {challenge ? (
           <>
@@ -35,36 +74,34 @@ export function SignIn({ className }: { className: string }) {
               Enter this one-time code only on <strong>auth.openai.com</strong>.
               Never share it with anyone.
             </p>
-            <p className="my-4 select-all rounded-lg bg-black/50 p-3 text-center font-mono text-xl tracking-widest text-white">
-              {challenge.code}
-            </p>
+            <DeviceCode key={challenge.code} code={challenge.code} />
             <a
               href={challenge.url}
               target="_blank"
               rel="noopener noreferrer"
-              className={className + ' block text-center'}
+              className="primary"
             >
-              Open OpenAI to approve
+              Open OpenAI to approve <ArrowUpRight size={18} />
             </a>
-            <p role="status" className="mt-3 text-center text-xs">
-              Waiting for approval… Keep this tab open.
+            <p role="status" className="waiting">
+              <LoaderCircle className="animate-spin" size={15} /> Waiting for
+              approval… Keep this tab open.
             </p>
           </>
         ) : (
           <>
             <p>
               AI Interviewer uses the third-party OpenCore SDK to connect to
-              Codex. OpenAI may show Codex CLI during approval. You are
-              authorizing this site to use your Codex allowance.
+              Codex. OpenAI may show <strong>Codex CLI</strong> during approval.
             </p>
-            <p className="my-3">
-              This server lists models and sends your prompts to OpenAI. Your
-              password stays with OpenAI. Continue only if you trust this site.
-              Sign out to clear the session.
+            <p>
+              This server can list models and send prompts using your ChatGPT
+              plan’s Codex allowance. Your password stays with OpenAI. Continue
+              only if you trust this site.
             </p>
             <button
               type="button"
-              className={className}
+              className="primary"
               disabled={busy}
               onClick={async () => {
                 await signIn();
@@ -77,7 +114,7 @@ export function SignIn({ className }: { className: string }) {
         )}
         <button
           type="button"
-          className="mt-4 w-full text-center text-zinc-300 hover:text-white"
+          className="cancel"
           onClick={() => {
             cancel();
             dialog.current?.close();

@@ -1,26 +1,217 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import './home.css';
+@import './studio.css';
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --ink: #f3f6f5;
+  --bg: #090c0d;
+  --panel: #111617;
+  --line: #ffffff1c;
+  --muted: #a4aeac;
+  --mint: #95f2cb;
+  --dim: #84918f;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: Arial, Helvetica, sans-serif;
-  --font-mono: "Courier New", Courier, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: 'Geist Variable', Arial, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+button:enabled,
+select:enabled {
+  cursor: pointer;
+}
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+}
+button,
+a,
+input,
+select {
+  transition:
+    color 0.18s,
+    border-color 0.18s,
+    background-color 0.18s;
+}
+:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 4px;
+}
+button:hover:enabled,
+a:hover {
+  color: var(--ink);
+}
+::selection {
+  background: #95f2cb44;
+  color: white;
+}
+.frame {
+  width: min(86%, 1200px);
+  margin-inline: auto;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 620;
+  font-size: 21px;
+  letter-spacing: -0.05em;
+  white-space: nowrap;
+}
+.brand svg,
+.modal > svg {
+  color: var(--mint);
+}
+.primary {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 11px;
+  padding: 0 23px;
+  min-height: 50px;
+  background-color: var(--mint);
+  color: #0a2019;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.primary:enabled:hover,
+a.primary:hover {
+  background-color: #b5ffdf;
+  color: #051610;
+}
+.warning {
+  color: #ffd599;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.modal {
+  margin: auto;
+  position: fixed;
+  width: min(90vw, 425px);
+  max-height: 90dvh;
+  padding: 30px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: #bbc5c2;
+  font-size: 14px;
+  line-height: 1.6;
+  border-radius: 22px;
+  box-shadow: 0 25px 80px #0008;
+}
+.modal::backdrop {
+  background: #020504cb;
+  backdrop-filter: blur(8px);
+}
+.modal h2,
+.setup h1 {
+  font-size: 25px;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.modal > svg {
+  margin-bottom: 18px;
+}
+.modal p {
+  margin-block: 14px;
+}
+.modal strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.modal .primary {
+  width: 100%;
+  margin-top: 9px;
+}
+.modal .cancel {
+  margin-top: 18px;
+  width: 100%;
+  padding: 5px;
+}
+.close {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  padding: 8px;
+}
+.waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.device-code {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 20px 10px;
+}
+.device-code code {
+  user-select: all;
+  font-size: clamp(16px, 5vw, 23px);
+  letter-spacing: 0.07em;
+  overflow-wrap: anywhere;
+  color: white;
+}
+.device-code button {
+  color: var(--mint);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+.steps {
+  list-style: decimal;
+  padding-left: 1.2em;
+}
+.steps li {
+  padding-left: 6px;
+  margin: 19px 0;
+}
+.steps li::marker {
+  color: var(--mint);
+}
+.steps strong {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 3px;
+}
+@media (max-width: 700px) {
+  .frame {
+    width: 90%;
+  }
+  .brand {
+    font-size: 17px;
+    gap: 8px;
+  }
+  .brand svg {
+    width: 28px;
+  }
+  .modal {
+    padding: 24px 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after,
+  *::before {
+    animation: none !important;
+    transition: none !important;
+  }
 }

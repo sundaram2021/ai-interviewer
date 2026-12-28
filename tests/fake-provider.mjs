@@ -82,11 +82,36 @@ globalThis.fetch = async (input, init) => {
       public_repos: 5,
     });
   }
-  if (url.startsWith('https://api.sarvam.ai/')) {
-    return Response.json({
-      transcript: 'I built a queue.',
-      audio: 'Zml4dHVyZQ==',
+  if (target.hostname === 'api.sarvam.ai') {
+    if (target.pathname === '/speech-to-text') {
+      const form = await request.formData();
+      if (!form.get('file')?.size || form.get('model') !== 'saaras:v4')
+        return new Response(null, { status: 400 });
+      return Response.json({ transcript: 'I built a queue.' });
+    }
+    if (target.pathname !== '/text-to-speech/stream')
+      throw new Error('Unexpected voice endpoint');
+    const voice = await request.json();
+    if (
+      voice.output_audio_codec !== 'linear16' ||
+      voice.language_code !== 'en-IN' ||
+      voice.speech_sample_rate !== 24000 ||
+      !voice.speaker ||
+      !voice.model
+    ) {
+      return new Response(null, { status: 400 });
+    }
+    // Split one sample across packets. Delay the second packet to test
+    // that the client starts playing before the entire body arrives.
+    const body = new ReadableStream({
+      async start(stream) {
+        stream.enqueue(new Uint8Array(24001));
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        stream.enqueue(new Uint8Array(23999));
+        stream.close();
+      },
     });
+    return new Response(body, { headers: { 'Content-Type': 'audio/pcm' } });
   }
   if (
     target.hostname !== 'chatgpt.com' ||
@@ -107,7 +132,12 @@ globalThis.fetch = async (input, init) => {
           : []),
         { slug: 'first', visibility: 'list', display_name: 'First Model' },
         { slug: 'hidden', visibility: 'hide', display_name: 'Internal' },
-        { slug: 'chosen', visibility: 'list', display_name: 'Chosen Model' },
+        {
+          slug: 'chosen',
+          visibility: 'list',
+          display_name: 'Chosen Model',
+          supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }],
+        },
         ...(count++
           ? [{ slug: 'future', visibility: 'list', display_name: 'New Model' }]
           : []),
@@ -122,6 +152,9 @@ globalThis.fetch = async (input, init) => {
     body.stream !== true ||
     !Array.isArray(body.input) ||
     body.model !== 'chosen' ||
+    (body.instructions.includes('candidate profile for a live')
+      ? body.reasoning?.effort !== 'medium'
+      : body.reasoning?.effort !== 'low') ||
     body.input.some((item) => item.role === 'system') ||
     'temperature' in body ||
     'max_output_tokens' in body

@@ -1,104 +1,65 @@
-const SARVAM_API_KEY = process.env.SARVAM_API_KEY;
+const apiKey = process.env.SARVAM_API_KEY;
 
-type SarvamTtsResponse = {
-  audio?: string;
-  audio_content?: string;
-  audios?: string[];
-  data?: {
-    audio?: string;
-    audio_content?: string;
-    audios?: string[];
-  };
-};
-
-function firstAudioFromResponse(data: SarvamTtsResponse) {
-  return (
-    data.audio ||
-    data.audio_content ||
-    data.audios?.[0] ||
-    data.data?.audio ||
-    data.data?.audio_content ||
-    data.data?.audios?.[0] ||
-    ''
-  );
-}
-
-function normalizeMimeType(mimeType: string) {
-  return mimeType.split(';')[0] || 'audio/webm';
-}
-
-export async function transcribeAudio(
-  audioBuffer: Buffer,
-  mimeType = 'audio/webm',
-  filename = 'audio.webm',
-  signal?: AbortSignal
+async function speech(
+  endpoint: string,
+  body: FormData | string,
+  signal: AbortSignal
 ) {
-  if (!SARVAM_API_KEY) {
-    throw new Error('Missing SARVAM_API_KEY');
-  }
-
-  const normalizedMimeType = normalizeMimeType(mimeType);
-  const formData = new FormData();
-  const blob = new Blob([new Uint8Array(audioBuffer)], {
-    type: normalizedMimeType,
-  });
-  formData.append('file', blob, filename);
-  formData.append('model', 'saaras:v4');
-  formData.append('mode', 'transcribe');
-  formData.append('language_code', 'en-IN');
-
-  const response = await fetch('https://api.sarvam.ai/speech-to-text', {
+  if (!apiKey) throw new Error('Missing SARVAM_API_KEY');
+  const response = await fetch('https://api.sarvam.ai/' + endpoint, {
     method: 'POST',
-    signal: AbortSignal.any([
-      ...(signal ? [signal] : []),
-      AbortSignal.timeout(30_000),
-    ]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     redirect: 'error',
     cache: 'no-store',
     headers: {
-      'api-subscription-key': SARVAM_API_KEY,
+      'api-subscription-key': apiKey,
+      ...(typeof body === 'string' && { 'Content-Type': 'application/json' }),
     },
-    body: formData,
+    body,
   });
-
   if (!response.ok) throw new Error('Speech service unavailable');
-
-  const data = await response.json();
-  return (data.transcript || data.text || '').trim();
+  return response;
 }
 
-export async function synthesizeSpeech(text: string, signal?: AbortSignal) {
-  if (!SARVAM_API_KEY) {
-    throw new Error('Missing SARVAM_API_KEY');
-  }
+export async function transcribeAudio(file: File, signal: AbortSignal) {
+  const formData = new FormData();
+  formData.set('file', file, file.name);
+  formData.set('model', 'saaras:v4');
+  formData.set('mode', 'transcribe');
+  formData.set('language_code', 'en-IN');
+  const result = await speech('speech-to-text', formData, signal);
+  const data = await result.json();
+  const text = data.transcript ?? data.text;
+  if (typeof text !== 'string') throw new Error('Missing transcript');
+  return text.trim();
+}
 
-  const response = await fetch('https://api.sarvam.ai/text-to-speech', {
-    method: 'POST',
-    signal: AbortSignal.any([
-      ...(signal ? [signal] : []),
-      AbortSignal.timeout(30_000),
-    ]),
-    redirect: 'error',
-    cache: 'no-store',
-    headers: {
-      'api-subscription-key': SARVAM_API_KEY,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+export async function synthesizeSpeech(text: string, signal: AbortSignal) {
+  const response = await speech(
+    'text-to-speech/stream',
+    JSON.stringify({
       text,
-      target_language_code: 'en-IN',
-      speaker_name: 'bulbul-v3',
+      model: 'bulbul:v4-flash',
+      speaker: 'simran_en_customer',
+      language_code: 'en-IN',
+      speech_sample_rate: 24000,
+      output_audio_codec: 'linear16',
     }),
-  });
-
-  if (!response.ok) throw new Error('Speech service unavailable');
-
-  const data = (await response.json()) as SarvamTtsResponse;
-  const audio = firstAudioFromResponse(data);
-
-  if (!audio) {
-    throw new Error('Sarvam TTS returned no audio content');
+    signal
+  );
+  if (
+    !response.body ||
+    !/^audio\/pcm\b|^application\/octet-stream\b/i.test(
+      response.headers.get('content-type') ?? ''
+    )
+  ) {
+    throw new Error('Missing speech stream');
   }
-
-  return audio;
+  return new Response(response.body, {
+    headers: {
+      'Content-Type': 'audio/pcm;rate=24000',
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    },
+  });
 }

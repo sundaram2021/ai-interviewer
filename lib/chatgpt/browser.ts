@@ -22,6 +22,7 @@ export async function request<T>(
     body: JSON.stringify({ action, ...data }),
     cache: 'no-store',
     keepalive,
+    signal: AbortSignal.timeout(25000),
   });
   const result = await response.json();
   if (!response.ok)

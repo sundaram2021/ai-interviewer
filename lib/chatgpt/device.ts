@@ -47,6 +47,7 @@ const endpoint = 'https://app.invalid/api/chatgpt';
 export function connection(session?: Session, renewing = false) {
   let record = session?.record;
   let cookie = session?.sdkCookie || '';
+  let lowEffort = session?.lowEffort;
   let labels = new Map<string, string>();
   const sdk = createChatGPTHandler({
     secret: serverSecret(),
@@ -89,14 +90,24 @@ export function connection(session?: Session, renewing = false) {
         const body = await response.json();
         if (Array.isArray(body?.models)) {
           labels = new Map();
+          lowEffort = [];
           body.models = body.models.filter(
             (item: {
               visibility?: string;
               slug?: string;
               display_name?: string;
+              supported_reasoning_levels?: { effort?: string }[];
             }) => {
               if (!item || (item.visibility && item.visibility !== 'list'))
                 return false;
+              if (
+                typeof item.slug === 'string' &&
+                Array.isArray(item.supported_reasoning_levels) &&
+                item.supported_reasoning_levels.some(
+                  (level) => level?.effort === 'low'
+                )
+              )
+                lowEffort?.push(item.slug);
               if (
                 typeof item.slug === 'string' &&
                 typeof item.display_name === 'string'
@@ -132,7 +143,13 @@ export function connection(session?: Session, renewing = false) {
   }
   function snapshot(end: number): Session {
     if (!cookie || !record || record.tokensPlain) throw expired();
-    return { sdkCookie: cookie, record, end, allowed: session?.allowed };
+    return {
+      sdkCookie: cookie,
+      record,
+      end,
+      lowEffort,
+      allowed: session?.allowed,
+    };
   }
   async function models() {
     const ids = await sdk.getModels(request('/models'));

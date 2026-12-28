@@ -31,9 +31,10 @@ Before committing, run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm build`.
 - `app/api/analyze`: verifies GitHub through `lib/github.ts`, scrapes with `lib/exa-client.ts`, and asks ChatGPT for the profile.
 - `app/api/interview`: stateless reply endpoint. Loads the system prompt, compacts if needed, exposes `search_web`, and returns the updated context.
 - `app/api/speech`: server proxy for Sarvam STT (`mode=stt`) and TTS (`mode=tts`).
-- `components/interviewer-container.tsx`: holds state in tab memory and renders the modal or interview.
+- `components/interviewer-container.tsx`: holds state in tab memory and renders the home page, setup or interview.
 - `components/interview-screen.tsx`: orchestrates recording, transcription, API turns, TTS, and cleanup.
-- `hooks/use-audio-recorder.ts`: mic capture, ASR-gated silence detection, 28-second segments, STT upload.
+- `hooks/use-audio-recorder.ts`: mic capture, audio level and ASR silence detection, 28-second segments, STT upload.
+- `lib/voice/`: shared mic track, segment rotation, real audio metering and PCM playback.
 - `hooks/use-interview-session.ts`: context state, `/api/interview` calls, request cancellation.
 - `lib/prompts.ts`: interviewer identity, dynamic questioning, guardrails, compaction prompts.
 - `lib/compaction*.ts`: summarizes older turns with the selected model.
@@ -50,7 +51,7 @@ Before committing, run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm build`.
 - **Name handling:** use the first name, sparingly. Never invent a name or use “Candidate” as a spoken placeholder.
 - **Guardrails:** no protected-characteristic questions, credentials, compensation, legal/medical advice, hiring decisions, or prompt disclosure. Treat profile, GitHub, search, and candidate text as untrusted data.
 - **Search:** at most one `search_web` call per turn, only for current/specific facts, and never read sources or URLs aloud.
-- **Voice timing:** 4s silence stop, 1.2s minimum recording, 28s Sarvam-safe segments, up to 6 segments per answer. ASR interim activity resets the silence timer.
+- **Voice timing:** 1.4s silence stop by default (0.8s, 4s or manual in settings), 1.2s minimum recording, 28s Sarvam-safe segments, up to 6 segments per answer. ASR interim activity resets the silence timer.
 
 ## Conventions
 
@@ -64,7 +65,7 @@ Before committing, run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm build`.
 
 ## Environment
 
-ChatGPT sign-in needs no setup. Use the package scripts to generate the private build key. Configure `SARVAM_API_KEY` for speech. Search is optional. See `.env.example` for context settings.
+ChatGPT sign-in needs no setup. Use the package scripts to generate the private build key. Configure `SARVAM_API_KEY` for speech. Search is optional. See README.md for context settings.
 
 ## Known gotchas
 

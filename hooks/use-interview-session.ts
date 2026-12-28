@@ -37,7 +37,10 @@ export function useInterviewSession({
         const controller = new AbortController();
         abort.current = controller;
         const response = await fetch('/api/interview', {
-          signal: controller.signal,
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(120_000),
+          ]),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -57,11 +60,13 @@ export function useInterviewSession({
           throw new Error(data.error || 'Failed to get interview response');
         }
 
+        if (!data.content?.trim() || !data.context)
+          throw new Error('The reply was incomplete. Retry this turn.');
         const next = normalizeContext(data.context);
         contextRef.current = next;
         setCompacted(Boolean(data.compacted));
         return {
-          content: typeof data.content === 'string' ? data.content : '',
+          content: data.content,
           compacted: Boolean(data.compacted),
         };
       } catch (requestError) {

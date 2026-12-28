@@ -51,7 +51,11 @@ function failure(status?: number, code?: string | null) {
   );
 }
 
-export async function getModel(selection: Selection, signal?: AbortSignal) {
+export async function getModel(
+  selection: Selection,
+  signal?: AbortSignal,
+  mode: 'voice' | 'profile' = 'profile'
+) {
   const session = await readSession(selection?.ticket);
   const model = selection.model;
   if (!session.allowed?.includes(model))
@@ -80,6 +84,10 @@ export async function getModel(selection: Selection, signal?: AbortSignal) {
           instructions,
           input,
           tools,
+          ...(mode === 'voice' &&
+            session.lowEffort?.includes(model) && {
+              reasoning: { effort: 'low' as const },
+            }),
           store: false,
           stream: true,
         },

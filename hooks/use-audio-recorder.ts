@@ -1,326 +1,171 @@
+import { useCallback, useRef, useState } from 'react';
 import { usePlan } from '@/lib/chatgpt/provider';
-import { useCallback, useRef, useState, type MutableRefObject } from 'react';
+import { capture } from '@/lib/voice/capture';
+import type { Meter } from '@/lib/voice/meter';
 
-type StartRecordingOptions = {
-  autoStopOnSilence?: boolean;
+type Segment = Blob | string;
+type Options = {
+  prime: () => AudioContext | null;
+  meter: Meter;
+  startLive: () => void;
+  stopLive: () => string;
+  lastWord: () => number;
+  pause: () => number;
 };
 
-interface AudioRecorderOptions {
-  lastSpeechAtRef?: MutableRefObject<number>;
+function describe(error: unknown) {
+  if (error instanceof DOMException) {
+    switch (error.name) {
+      case 'NotAllowedError':
+      case 'SecurityError':
+        return 'Allow microphone access in your browser, then try again.';
+      case 'NotFoundError':
+        return 'Connect a microphone and try again.';
+      case 'NotReadableError':
+        return 'Your microphone is busy. Close other recording apps and try again.';
+      case 'TimeoutError':
+        return 'Microphone access timed out. Check permissions and try again.';
+      default:
+        return 'Recording was interrupted. Check your microphone and try again.';
+    }
+  }
+  return error instanceof Error
+    ? error.message
+    : 'Unable to record. Please try again.';
 }
 
-const SILENCE_TIMEOUT_MS = 4000;
-const MIN_RECORDING_MS = 1200;
-
-type WindowWithWebkitAudio = Window & {
-  webkitAudioContext?: typeof AudioContext;
-};
-
-function getSupportedAudioMimeType() {
-  const types = ['audio/webm', 'audio/mp4', 'audio/wav'];
-  return types.find((type) => MediaRecorder.isTypeSupported(type)) || '';
-}
-
-function normalizeMimeType(mimeType: string) {
-  return mimeType.split(';')[0] || 'audio/webm';
-}
-
-function extensionForMimeType(mimeType: string) {
-  if (mimeType.includes('mp4')) return 'mp4';
-  if (mimeType.includes('wav')) return 'wav';
-  if (mimeType.includes('ogg')) return 'ogg';
-  return 'webm';
+async function transcribe(
+  blob: Blob,
+  getTicket: () => Promise<string>,
+  signal: AbortSignal
+): Promise<Segment> {
+  try {
+    const data = new FormData();
+    data.set('ticket', await getTicket());
+    const extension = blob.type.split('/')[1] || 'webm';
+    data.append('file', blob, 'audio.' + extension);
+    const res = await fetch('/api/speech?mode=stt', {
+      method: 'POST',
+      body: data,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    });
+    if (res.ok) {
+      const { transcript } = await res.json();
+      if (typeof transcript === 'string') return transcript.trim();
+    }
+  } catch {
+    /* Keep only failed audio in memory for an explicit retry. */
+  }
+  return blob;
 }
 
 export function useAudioRecorder({
-  lastSpeechAtRef,
-}: AudioRecorderOptions = {}) {
+  prime,
+  meter,
+  startLive,
+  stopLive,
+  lastWord,
+  pause,
+}: Options) {
   const { getTicket } = usePlan();
-  const [isRecording, setIsRecording] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const silenceTimerRef = useRef<number | null>(null);
-  const maxRecordingTimerRef = useRef<number | null>(null);
-  const stopPromiseRef = useRef<Promise<string | null> | null>(null);
-  const resolveStopRef = useRef<((transcript: string | null) => void) | null>(
-    null
-  );
-  const captureRef = useRef<AbortController | null>(null);
-  const hitMaxRef = useRef(false);
-  const hadSpeechRef = useRef(false);
+  const [phase, setPhase] = useState<
+    'idle' | 'opening' | 'recording' | 'transcribing'
+  >('idle');
+  const [error, setError] = useState('');
+  const [retryable, setRetryable] = useState(false);
+  const saved = useRef<Segment[]>([]);
+  const active = useRef<AbortController | null>(null);
+  const finish = useRef<(() => void) | null>(null);
+  const cancelRecording = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    finish.current = null;
+    saved.current = [];
+    stopLive();
+  }, [stopLive]);
 
-  const stopStreamTracks = useCallback(() => {
-    if (mediaRecorderRef.current?.stream) {
-      mediaRecorderRef.current.stream
-        .getTracks()
-        .forEach((track) => track.stop());
-    }
-  }, []);
-
-  const clearRecordingTimers = useCallback(() => {
-    if (silenceTimerRef.current) {
-      window.clearInterval(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
-    if (maxRecordingTimerRef.current) {
-      window.clearTimeout(maxRecordingTimerRef.current);
-      maxRecordingTimerRef.current = null;
-    }
-  }, []);
-
-  const closeAudioContext = useCallback(() => {
-    if (audioContextRef.current) {
-      void audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-  }, []);
-
-  const stopRecording = useCallback((): Promise<string | null> => {
-    if (!mediaRecorderRef.current) {
-      return Promise.resolve('');
-    }
-
-    if (mediaRecorderRef.current.state === 'inactive') {
-      return stopPromiseRef.current || Promise.resolve('');
-    }
-
-    const promise =
-      stopPromiseRef.current ||
-      new Promise<string | null>((resolve) => {
-        resolveStopRef.current = resolve;
-      });
-    stopPromiseRef.current = promise;
-    mediaRecorderRef.current.stop();
-    return promise;
-  }, []);
-
-  const startSilenceDetection = useCallback(
-    (stream: MediaStream) => {
-      const AudioContextClass =
-        window.AudioContext ||
-        (window as WindowWithWebkitAudio).webkitAudioContext;
-      if (!AudioContextClass) return;
-
-      const audioContext = new AudioContextClass();
-      const analyser = audioContext.createAnalyser();
-      const source = audioContext.createMediaStreamSource(stream);
-      const samples = new Uint8Array(analyser.fftSize);
-      let startedSpeaking = false;
-      let quietSince = 0;
-      const startedAt = Date.now();
-
-      source.connect(analyser);
-      audioContextRef.current = audioContext;
-
-      silenceTimerRef.current = window.setInterval(() => {
-        analyser.getByteTimeDomainData(samples);
-        let total = 0;
-        for (const sample of samples) {
-          const value = (sample - 128) / 128;
-          total += value * value;
-        }
-
-        const volume = Math.sqrt(total / samples.length);
-        const now = Date.now();
-        const elapsed = now - startedAt;
-        const externalSpeechAt = lastSpeechAtRef?.current ?? 0;
-        const externalValid = externalSpeechAt >= startedAt;
-        const externalRecentlyActive =
-          externalValid && now - externalSpeechAt < 1500;
-        const isVoice = volume > 0.025;
-
-        if (isVoice || externalRecentlyActive) {
-          hadSpeechRef.current = true;
-        }
-
-        if (isVoice) {
-          startedSpeaking = true;
-          quietSince = 0;
-          return;
-        }
-
-        if (externalRecentlyActive) {
-          startedSpeaking = true;
-        }
-
-        if (!startedSpeaking || elapsed < MIN_RECORDING_MS) return;
-
-        quietSince = quietSince || now;
-        const lastActivity = Math.max(
-          quietSince,
-          externalValid ? externalSpeechAt : 0
-        );
-        if (now - lastActivity > SILENCE_TIMEOUT_MS) {
-          void stopRecording();
-        }
-      }, 160);
-    },
-    [lastSpeechAtRef, stopRecording]
-  );
-
-  const startRecording = useCallback(
-    async (options: StartRecordingOptions = {}) => {
-      if (stopPromiseRef.current) return stopPromiseRef.current;
-      const capture = new AbortController();
-      captureRef.current?.abort();
-      captureRef.current = capture;
-      let stream: MediaStream | undefined;
+  const record = useCallback(
+    async (retry = false) => {
+      if (active.current) return null;
+      const controller = new AbortController();
+      active.current = controller;
+      const { signal } = controller;
+      setError('');
+      setRetryable(false);
+      const uploads: Promise<Segment>[] = [];
       try {
-        setError(null);
-
-        hitMaxRef.current = false;
-        hadSpeechRef.current = false;
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        if (capture.signal.aborted) {
-          stream.getTracks().forEach((track) => track.stop());
+        let live = '';
+        if (retry) {
+          for (const segment of saved.current) {
+            uploads.push(
+              typeof segment === 'string'
+                ? Promise.resolve(segment)
+                : transcribe(segment, getTicket, signal)
+            );
+          }
+        } else {
+          saved.current = [];
+          setPhase('opening');
+          await capture({
+            signal,
+            context: prime(),
+            pause,
+            lastWord,
+            onLevel: meter,
+            onStart(stop) {
+              finish.current = stop;
+              setPhase('recording');
+              startLive();
+            },
+            onSegment(blob) {
+              uploads.push(transcribe(blob, getTicket, signal));
+            },
+          });
+          finish.current = null;
+          live = stopLive();
+        }
+        if (signal.aborted) return null;
+        setPhase('transcribing');
+        const segments = await Promise.all(uploads);
+        if (signal.aborted) return null;
+        if (segments.some((part) => typeof part !== 'string')) {
+          saved.current = segments;
+          setRetryable(true);
+          setError(
+            'Transcription failed. Retry the saved audio or record a new answer.'
+          );
           return null;
         }
-        const mimeType = getSupportedAudioMimeType();
-        const mediaRecorder = new MediaRecorder(
-          stream,
-          mimeType ? { mimeType } : undefined
-        );
-        mediaRecorderRef.current = mediaRecorder;
-        chunksRef.current = [];
-        stopPromiseRef.current = new Promise<string | null>((resolve) => {
-          resolveStopRef.current = resolve;
-        });
-
-        mediaRecorder.ondataavailable = (e) => {
-          if (!capture.signal.aborted && e.data.size > 0)
-            chunksRef.current.push(e.data);
-        };
-
-        mediaRecorder.onstop = async () => {
-          if (capture.signal.aborted) return;
-          const mimeType = normalizeMimeType(
-            mediaRecorderRef.current?.mimeType || 'audio/webm'
-          );
-          const extension = extensionForMimeType(mimeType);
-          const audioBlob = new Blob(chunksRef.current, { type: mimeType });
-          setIsRecording(false);
-          setIsTranscribing(true);
-
-          clearRecordingTimers();
-          closeAudioContext();
-          stopStreamTracks();
-
-          try {
-            if (audioBlob.size === 0) {
-              throw new Error('No audio was captured. Please try again.');
-            }
-
-            const formData = new FormData();
-            formData.set('ticket', await getTicket());
-            formData.append('file', audioBlob, `audio.${extension}`);
-
-            const res = await fetch('/api/speech?mode=stt', {
-              method: 'POST',
-              signal: capture.signal,
-              body: formData,
-            });
-
-            if (!res.ok) {
-              const data = (await res.json().catch(() => null)) as {
-                error?: string;
-              } | null;
-              throw new Error(data?.error || 'Speech-to-text request failed.');
-            }
-            const data = await res.json();
-            if (capture.signal.aborted) return;
-            setError(null);
-            resolveStopRef.current?.(data.transcript || '');
-          } catch (error) {
-            if (capture.signal.aborted) return;
-            setError(
-              error instanceof Error
-                ? error.message
-                : 'Speech-to-text request failed.'
-            );
-            resolveStopRef.current?.(null);
-          } finally {
-            if (!capture.signal.aborted) {
-              setIsTranscribing(false);
-              chunksRef.current = [];
-              stopPromiseRef.current = null;
-              resolveStopRef.current = null;
-            }
-          }
-        };
-
-        mediaRecorder.start();
-        setIsRecording(true);
-
-        if (options.autoStopOnSilence) {
-          hitMaxRef.current = false;
-          startSilenceDetection(stream);
-          maxRecordingTimerRef.current = window.setTimeout(() => {
-            hitMaxRef.current = true;
-            void stopRecording();
-          }, 28000);
+        saved.current = [];
+        const answer = segments.join(' ').trim() || live.trim();
+        if (!answer) {
+          setError('No speech detected. Check your mic and try again.');
+          return null;
         }
-
-        return stopPromiseRef.current;
-      } catch {
-        stream?.getTracks().forEach((track) => track.stop());
-        if (capture.signal.aborted) return null;
-        capture.abort();
-        clearRecordingTimers();
-        closeAudioContext();
-        stopPromiseRef.current = null;
-        resolveStopRef.current = null;
-        setIsRecording(false);
-        setError('Allow microphone access, then tap your mic to retry.');
+        return answer;
+      } catch (error) {
+        if (!signal.aborted) {
+          controller.abort();
+          stopLive();
+          setError(describe(error));
+        }
         return null;
+      } finally {
+        if (active.current === controller) {
+          active.current = null;
+          finish.current = null;
+          setPhase('idle');
+        }
       }
     },
-    [
-      getTicket,
-      clearRecordingTimers,
-      closeAudioContext,
-      startSilenceDetection,
-      stopRecording,
-      stopStreamTracks,
-    ]
+    [prime, pause, lastWord, meter, getTicket, startLive, stopLive]
   );
-
-  const cancelRecording = useCallback(() => {
-    captureRef.current?.abort();
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== 'inactive'
-    ) {
-      mediaRecorderRef.current.onstop = null;
-      mediaRecorderRef.current.stop();
-    }
-    clearRecordingTimers();
-    closeAudioContext();
-    stopStreamTracks();
-    chunksRef.current = [];
-    setIsRecording(false);
-    setIsTranscribing(false);
-    resolveStopRef.current?.(null);
-    resolveStopRef.current = null;
-    stopPromiseRef.current = null;
-  }, [clearRecordingTimers, closeAudioContext, stopStreamTracks]);
-
   return {
-    isRecording,
-    isTranscribing,
+    phase,
     error,
-    hadSpeechRef,
-    hitMaxRef,
+    retryable,
+    record,
     cancelRecording,
-    startRecording,
-    stopRecording,
+    finish: () => finish.current?.(),
   };
 }

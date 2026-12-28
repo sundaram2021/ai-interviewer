@@ -37,6 +37,14 @@ export async function exercise(post, selection) {
   assert.equal((await turn([user('test-partial')])).status, 502);
   assert.equal((await turn([user('test-stream-limit')])).status, 429);
   assert.equal((await post('speech?mode=tts', { text: 'Hi' })).status, 401);
+  const voice = await post('speech?mode=tts', {
+    text: 'Welcome',
+    ticket: selection.ticket,
+  });
+  assert.equal(voice.status, 200);
+  assert.match(voice.headers.get('content-type'), /^audio\/pcm/);
+  assert.match(voice.headers.get('cache-control'), /no-store/);
+  assert.equal((await voice.arrayBuffer()).byteLength, 48000);
   const audio = new FormData();
   audio.set('file', new Blob(['fixture'], { type: 'audio/webm' }), 'clip.webm');
   audio.set('ticket', selection.ticket);

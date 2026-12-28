@@ -9,9 +9,12 @@
     "start": "next start",
     "lint": "eslint",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx}\"",
-    "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx}\""
+    "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx}\"",
+    "test:browser": "node --test tests/studio.test.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "6.0.1",
+    "@fontsource-variable/source-serif-4": "5.2.9",
     "@opencoredev/loginwithchatgpt-server": "0.3.0",
     "exa-js": "^2.13.0",
     "jose": "^6.3.1",
@@ -29,6 +32,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.7",
     "eslint-config-prettier": "^10.1.8",
+    "playwright-core": "1.58.2",
     "prettier": "^3.8.4",
     "tailwindcss": "^4",
     "typescript": "^5"

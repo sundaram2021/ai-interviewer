@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
 
     const budgets = getBudgets();
     const projectedTokens = projectTokens(context, profile);
-    const generate = await getModel(body.selection, req.signal);
+    const generate = await getModel(body.selection, req.signal, 'voice');
     const previous = context;
     if (shouldCompact(projectedTokens, context, budgets.retryGapMessages)) {
       context = await compactContext(

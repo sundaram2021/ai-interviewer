@@ -97,20 +97,23 @@ export function useSpeechRecognition(
       }
       finalRef.current = finalText.trim();
       partialRef.current = interimText.trim();
-      if (interimText) onActivity?.();
+      if (interimText || finalRef.current) onActivity?.();
       onPartial(`${finalText} ${interimText}`.trim());
     };
     recognition.onerror = (event) => {
       if (
         event.error === 'not-allowed' ||
-        event.error === 'service-not-allowed'
+        event.error === 'service-not-allowed' ||
+        event.error === 'network' ||
+        event.error === 'audio-capture' ||
+        event.error === 'aborted'
       ) {
         restartRef.current = false;
       }
     };
     recognition.onend = () => {
       if (recognitionRef.current !== recognition) return;
-      committedRef.current = finalRef.current;
+      committedRef.current = finalRef.current + ' ';
       if (!restartRef.current) return;
       try {
         recognition.start();
