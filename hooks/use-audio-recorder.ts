@@ -2,61 +2,67 @@ import { useCallback, useRef, useState } from 'react';
 import { usePlan } from '@/lib/chatgpt/provider';
 import { capture } from '@/lib/voice/capture';
 import type { Meter } from '@/lib/voice/meter';
+import { postWithRetry, waitForRetry } from '@/lib/voice/retry';
 
-type Segment = Blob | string;
-type Options = {
+interface Options {
   prime: () => AudioContext | null;
   meter: Meter;
-  startLive: () => void;
-  stopLive: () => string;
+  startLive: (track: MediaStreamTrack) => void;
+  stopLive: () => Promise<string>;
   lastWord: () => number;
-  pause: () => number;
-};
-
-function describe(error: unknown) {
-  if (error instanceof DOMException) {
-    switch (error.name) {
-      case 'NotAllowedError':
-      case 'SecurityError':
-        return 'Allow microphone access in your browser, then try again.';
-      case 'NotFoundError':
-        return 'Connect a microphone and try again.';
-      case 'NotReadableError':
-        return 'Your microphone is busy. Close other recording apps and try again.';
-      case 'TimeoutError':
-        return 'Microphone access timed out. Check permissions and try again.';
-      default:
-        return 'Recording was interrupted. Check your microphone and try again.';
-    }
-  }
-  return error instanceof Error
-    ? error.message
-    : 'Unable to record. Please try again.';
 }
 
 async function transcribe(
-  blob: Blob,
+  audio: Promise<Blob>,
   getTicket: () => Promise<string>,
   signal: AbortSignal
-): Promise<Segment> {
+): Promise<string | null> {
   try {
+    const blob = await audio;
+    signal.throwIfAborted();
     const data = new FormData();
     data.set('ticket', await getTicket());
-    const extension = blob.type.split('/')[1] || 'webm';
-    data.append('file', blob, 'audio.' + extension);
-    const res = await fetch('/api/speech?mode=stt', {
-      method: 'POST',
-      body: data,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-    });
-    if (res.ok) {
-      const { transcript } = await res.json();
+    data.set('file', blob, 'audio.' + (blob.type.split('/')[1] || 'webm'));
+    const result = await postWithRetry(
+      '/api/speech?mode=stt',
+      { method: 'POST', body: data },
+      signal,
+      15000
+    );
+    if (result.ok) {
+      const { transcript } = await result.json();
       if (typeof transcript === 'string') return transcript.trim();
     }
   } catch {
-    /* Keep only failed audio in memory for an explicit retry. */
+    /* Browser captions can recover a failed or empty transcript. */
   }
-  return blob;
+  return null;
+}
+
+async function waitForPermission(signal: AbortSignal) {
+  // Respect a denied prompt. Resume only after the user grants permission.
+  const permission = await navigator.permissions
+    ?.query({ name: 'microphone' as PermissionName })
+    .catch(() => null);
+  if (permission) {
+    while (permission.state !== 'granted') await waitForRetry(500, signal);
+    return;
+  }
+  // On browsers without a microphone permission query, wait for the user
+  // to return from settings instead of repeatedly showing permission prompts.
+  await new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const done = () => {
+      window.removeEventListener('focus', done);
+      navigator.mediaDevices?.removeEventListener('devicechange', done);
+      signal.removeEventListener('abort', done);
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    };
+    window.addEventListener('focus', done);
+    navigator.mediaDevices?.addEventListener('devicechange', done);
+    signal.addEventListener('abort', done);
+  });
 }
 
 export function useAudioRecorder({
@@ -65,107 +71,119 @@ export function useAudioRecorder({
   startLive,
   stopLive,
   lastWord,
-  pause,
 }: Options) {
   const { getTicket } = usePlan();
   const [phase, setPhase] = useState<
-    'idle' | 'opening' | 'recording' | 'transcribing'
+    'idle' | 'opening' | 'recording' | 'transcribing' | 'recovering'
   >('idle');
   const [error, setError] = useState('');
-  const [retryable, setRetryable] = useState(false);
-  const saved = useRef<Segment[]>([]);
   const active = useRef<AbortController | null>(null);
-  const finish = useRef<(() => void) | null>(null);
+  const fallback = useRef(false);
   const cancelRecording = useCallback(() => {
     active.current?.abort();
     active.current = null;
-    finish.current = null;
-    saved.current = [];
-    stopLive();
+    void stopLive();
   }, [stopLive]);
 
-  const record = useCallback(
-    async (retry = false) => {
-      if (active.current) return null;
-      const controller = new AbortController();
-      active.current = controller;
-      const { signal } = controller;
-      setError('');
-      setRetryable(false);
-      const uploads: Promise<Segment>[] = [];
-      try {
-        let live = '';
-        if (retry) {
-          for (const segment of saved.current) {
-            uploads.push(
-              typeof segment === 'string'
-                ? Promise.resolve(segment)
-                : transcribe(segment, getTicket, signal)
-            );
-          }
-        } else {
-          saved.current = [];
-          setPhase('opening');
+  const record = useCallback(async () => {
+    if (active.current) return null;
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
+    let failures = 0;
+    let repeat = false;
+    setError('');
+    try {
+      while (!signal.aborted) {
+        const uploads: Promise<string | null>[] = [];
+        const attempt = new AbortController();
+        const input = AbortSignal.any([signal, attempt.signal]);
+        setPhase('opening');
+        try {
           await capture({
-            signal,
+            signal: input,
             context: prime(),
-            pause,
+            fallback: fallback.current,
             lastWord,
-            onLevel: meter,
-            onStart(stop) {
-              finish.current = stop;
-              setPhase('recording');
-              startLive();
+            onLevel(volume) {
+              if (repeat && volume > 0) {
+                setError('');
+                repeat = false;
+              }
+              meter(volume);
             },
-            onSegment(blob) {
-              uploads.push(transcribe(blob, getTicket, signal));
+            onStart(track) {
+              if (!repeat) setError('');
+              setPhase('recording');
+              startLive(track);
+            },
+            onSegment(audio) {
+              uploads.push(transcribe(audio, getTicket, input));
             },
           });
-          finish.current = null;
-          live = stopLive();
+        } catch (error) {
+          repeat = false;
+          attempt.abort();
+          await stopLive();
+          if (signal.aborted) return null;
+          setPhase('recovering');
+          if (
+            error instanceof DOMException &&
+            ['NotAllowedError', 'SecurityError'].includes(error.name)
+          ) {
+            setError(
+              'Allow microphone access in your browser. Listening will resume automatically.'
+            );
+            await waitForPermission(signal);
+          } else {
+            fallback.current = true;
+            setError(
+              'Microphone disconnected. Check your input device. Reconnecting…'
+            );
+          }
+          await waitForRetry(Math.min(++failures * 800, 5000), signal);
+          continue;
         }
-        if (signal.aborted) return null;
+        signal.throwIfAborted();
         setPhase('transcribing');
-        const segments = await Promise.all(uploads);
-        if (signal.aborted) return null;
-        if (segments.some((part) => typeof part !== 'string')) {
-          saved.current = segments;
-          setRetryable(true);
-          setError(
-            'Transcription failed. Retry the saved audio or record a new answer.'
-          );
-          return null;
+        const [segments, live] = await Promise.all([
+          Promise.all(uploads),
+          stopLive(),
+        ]);
+        signal.throwIfAborted();
+        const missing = !segments.length || segments.some((s) => !s);
+        const transcript = segments.join(' ').trim();
+        // Never submit only a surviving fragment if a different upload failed.
+        const answer =
+          missing && live.trim()
+            ? live.trim()
+            : segments.includes(null)
+              ? ''
+              : transcript;
+        if (answer) {
+          setError('');
+          return answer;
         }
-        saved.current = [];
-        const answer = segments.join(' ').trim() || live.trim();
-        if (!answer) {
-          setError('No speech detected. Check your mic and try again.');
-          return null;
-        }
-        return answer;
-      } catch (error) {
-        if (!signal.aborted) {
-          controller.abort();
-          stopLive();
-          setError(describe(error));
-        }
-        return null;
-      } finally {
-        if (active.current === controller) {
-          active.current = null;
-          finish.current = null;
-          setPhase('idle');
-        }
+        setPhase('recovering');
+        repeat = true;
+        setError(
+          segments.includes(null)
+            ? 'Couldn’t transcribe that answer. Please say it again.'
+            : 'I didn’t catch that. Please say it again.'
+        );
+        // Switch input paths if this device returns empty audio repeatedly.
+        fallback.current = !fallback.current;
+        await waitForRetry(Math.min(++failures * 220, 2000), signal);
       }
-    },
-    [prime, pause, lastWord, meter, getTicket, startLive, stopLive]
-  );
-  return {
-    phase,
-    error,
-    retryable,
-    record,
-    cancelRecording,
-    finish: () => finish.current?.(),
-  };
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setPhase('idle');
+      }
+    }
+    return null;
+  }, [prime, meter, lastWord, startLive, getTicket, stopLive]);
+  return { phase, error, record, cancelRecording };
 }

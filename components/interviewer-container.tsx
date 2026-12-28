@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { usePlan } from '@/lib/chatgpt/provider';
 import { ProfileModal } from './profile-modal';
 import { Home } from './home';
+import { prepareInput } from '@/lib/voice/pcm';
 import { Brand } from './brand';
 import { PlanControls } from './plan-controls';
 import type { CandidateAnalysis } from '@/lib/types';
@@ -34,6 +35,7 @@ export function InterviewerContainer() {
   const prime = useCallback(() => {
     try {
       audio.current ??= new AudioContext({ latencyHint: 'interactive' });
+      void prepareInput(audio.current);
       void audio.current.resume().catch(() => {});
     } catch {
       /* Browser voice and text remain available. */

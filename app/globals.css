@@ -4,13 +4,13 @@
 
 :root {
   color-scheme: dark;
-  --ink: #f3f6f5;
-  --bg: #090c0d;
-  --panel: #111617;
+  --ink: #f5f6fc;
+  --bg: #090a0e;
+  --panel: #14161e;
   --line: #ffffff1c;
-  --muted: #a4aeac;
-  --mint: #95f2cb;
-  --dim: #84918f;
+  --muted: #a4abba;
+  --accent: #92b7ff;
+  --dim: #868fa3;
 }
 
 @theme inline {
@@ -41,7 +41,7 @@ select {
     background-color 0.18s;
 }
 :focus-visible {
-  outline: 2px solid var(--mint);
+  outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 button:hover:enabled,
@@ -49,7 +49,7 @@ a:hover {
   color: var(--ink);
 }
 ::selection {
-  background: #95f2cb44;
+  background: #92b7ff44;
   color: white;
 }
 .frame {
@@ -67,7 +67,7 @@ a:hover {
 }
 .brand svg,
 .modal > svg {
-  color: var(--mint);
+  color: var(--accent);
 }
 .primary {
   display: inline-flex;
@@ -76,8 +76,8 @@ a:hover {
   gap: 11px;
   padding: 0 23px;
   min-height: 50px;
-  background-color: var(--mint);
-  color: #0a2019;
+  background-color: var(--accent);
+  color: #0a1530;
   border-radius: 12px;
   font-size: 15px;
   font-weight: 600;
@@ -85,8 +85,8 @@ a:hover {
 }
 .primary:enabled:hover,
 a.primary:hover {
-  background-color: #b5ffdf;
-  color: #051610;
+  background-color: #b1ccff;
+  color: #061229;
 }
 .warning {
   color: #ffd599;
@@ -102,14 +102,14 @@ a.primary:hover {
   text-align: left;
   background: var(--panel);
   border: 1px solid var(--line);
-  color: #bbc5c2;
+  color: #bfc4d3;
   font-size: 14px;
   line-height: 1.6;
   border-radius: 22px;
   box-shadow: 0 25px 80px #0008;
 }
 .modal::backdrop {
-  background: #020504cb;
+  background: #03050acb;
   backdrop-filter: blur(8px);
 }
 .modal h2,
@@ -170,7 +170,7 @@ a.primary:hover {
   color: white;
 }
 .device-code button {
-  color: var(--mint);
+  color: var(--accent);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -185,7 +185,7 @@ a.primary:hover {
   margin: 19px 0;
 }
 .steps li::marker {
-  color: var(--mint);
+  color: var(--accent);
 }
 .steps strong {
   display: block;

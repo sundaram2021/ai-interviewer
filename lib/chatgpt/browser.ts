@@ -8,7 +8,7 @@ export class SessionError extends Error {
   }
 }
 
-export type Grant = { ticket: string; expires: number };
+export type Grant = { ticket: string; expires: number; end: number };
 export type Account = Grant & { account: string };
 
 export async function request<T>(
@@ -34,7 +34,12 @@ export async function request<T>(
 }
 
 export function loadModels(ticket: string) {
-  return request<{ models: Choice[]; ticket: string }>('models', { ticket });
+  return request<{
+    models: Choice[];
+    ticket: string;
+    account: string;
+    end: number;
+  }>('models', { ticket });
 }
 
 export type Challenge = { code: string; url: string; end: number };

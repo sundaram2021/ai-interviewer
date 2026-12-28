@@ -39,13 +39,13 @@ function HowItWorks() {
           </li>
           <li>
             <strong>Talk through your answers</strong>Allow microphone access.
-            Pause after an answer or press Finish answer to send it right away.
-            Sarvam handles speech.
+            Speak naturally. Your answer is sent automatically when you stop
+            talking. Sarvam handles speech.
           </li>
         </ol>
         <p>
-          Model calls use your Codex allowance. Refreshing or closing this tab
-          clears your session.
+          Model calls use your Codex allowance. Your sign-in lasts up to 10
+          hours on this browser. Closing the tab clears the interview.
         </p>
       </dialog>
     </>
@@ -131,8 +131,8 @@ export function Home() {
           </p>
           <SignIn />
           <small id="chatgpt-privacy">
-            <LockKeyhole size={14} /> No saved history. Refreshing clears your
-            session.
+            <LockKeyhole size={14} /> Stay signed in for 10 hours. No saved
+            interviews.
           </small>
           {error && (
             <p className="warning" role="alert">

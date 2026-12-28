@@ -1,13 +1,15 @@
 import { monitor, type Meter } from './meter';
+import { capturePcm, prepareInput } from './pcm';
+import { speechGate } from './activity';
 
-interface Options {
+export interface CaptureOptions {
   context: AudioContext | null;
   signal: AbortSignal;
   onLevel: Meter;
-  onStart: (finish: () => void) => void;
-  onSegment: (blob: Blob) => void;
+  onStart: (track: MediaStreamTrack) => void;
+  onSegment: (audio: Promise<Blob>) => void;
   lastWord: () => number;
-  pause: () => number;
+  fallback: boolean;
 }
 
 function stopTracks(stream: MediaStream) {
@@ -15,7 +17,7 @@ function stopTracks(stream: MediaStream) {
 }
 
 async function openMic(signal: AbortSignal) {
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+  if (!navigator.mediaDevices?.getUserMedia)
     throw new Error(
       'Use a browser with microphone recording over HTTPS or localhost.'
     );
@@ -43,22 +45,38 @@ async function openMic(signal: AbortSignal) {
   }
 }
 
-export async function capture({
-  context,
-  signal,
-  onLevel,
-  onStart,
-  onSegment,
-  lastWord,
-  pause,
-}: Options) {
+export async function capture(options: CaptureOptions) {
+  const { signal, context } = options;
   const stream = await openMic(signal);
-  let disconnect: (() => void) | undefined;
   try {
     signal.throwIfAborted();
     const track = stream.getAudioTracks()[0];
     if (!track || track.readyState === 'ended')
-      throw new Error('No active microphone. Reconnect it and try again.');
+      throw new Error('No active microphone. Reconnecting…');
+    if (
+      !options.fallback &&
+      context &&
+      context.state === 'running' &&
+      (await prepareInput(context))
+    ) {
+      return await capturePcm(context, stream, options);
+    }
+    if (!window.MediaRecorder)
+      throw new Error('Microphone recording is unavailable in this browser.');
+    return await captureRecorder(stream, track, options);
+  } finally {
+    stopTracks(stream);
+  }
+}
+
+async function captureRecorder(
+  stream: MediaStream,
+  track: MediaStreamTrack,
+  { context, signal, onLevel, onStart, onSegment, lastWord }: CaptureOptions
+) {
+  let disconnect: (() => void) | undefined;
+  try {
+    signal.throwIfAborted();
     const mimeType = [
       'audio/webm;codecs=opus',
       'audio/mp4',
@@ -75,10 +93,8 @@ export async function capture({
       let count = 0;
       let finishing = false;
       let finished = false;
-      const start = Date.now();
-      let speechAt = 0;
-      let noise = 0.003;
-      let consecutive = 0;
+      const detect = speechGate(lastWord);
+      let started = false;
       const blobs = new Map<number, Blob>();
       let sent = 0;
       const cleanup = () => {
@@ -136,7 +152,7 @@ export async function capture({
             );
           blobs.set(index, blob);
           while (blobs.has(sent)) {
-            onSegment(blobs.get(sent)!);
+            onSegment(Promise.resolve(blobs.get(sent)!));
             blobs.delete(sent++);
           }
           pending--;
@@ -147,18 +163,20 @@ export async function capture({
         };
         recorder.start();
         current = recorder;
-        timer = window.setTimeout(() => {
-          if (count === 6 || (disconnect && !speechAt && lastWord() < start))
-            return finish();
-          // Start the next independent container on the same live track
-          // before retiring this one. Never wait for an upload here.
-          try {
-            begin();
-            recorder.stop();
-          } catch (error) {
-            fail(error);
-          }
-        }, 28000);
+        timer = window.setTimeout(
+          () => {
+            if (count === 6 || !started) return finish();
+            // Start the next independent container on the same live track
+            // before retiring this one. Never wait for an upload here.
+            try {
+              begin();
+              recorder.stop();
+            } catch (error) {
+              fail(error);
+            }
+          },
+          context?.state === 'running' ? 28000 : 8000
+        );
       }
       begin();
       signal.addEventListener('abort', abort, { once: true });
@@ -167,39 +185,33 @@ export async function capture({
         muteTimer = window.setTimeout(lost, 4000);
       };
       track.onunmute = () => window.clearTimeout(muteTimer);
-      if (context) {
+      const inspect = (volume: number) => {
+        if (finished || finishing || track.muted) return;
+        const state = detect(volume);
+        started = state.started;
+        onLevel(state.talking ? Math.max(volume, 0.003) : 0);
+        if (state.finished) finish();
+      };
+      if (context && context.state === 'running') {
         try {
           disconnect = monitor(
             context.createMediaStreamSource(stream),
-            (volume) => {
-              onLevel(volume);
-              if (finished || finishing || track.muted) return;
-              const now = Date.now();
-              const word = lastWord();
-              if (word >= start) speechAt = Math.max(word, speechAt);
-              const voice =
-                volume > Math.max(0.009, Math.min(0.04, noise * 3.5));
-              if (!voice) noise = 0.94 * noise + 0.06 * volume;
-              consecutive = voice ? consecutive + 1 : 0;
-              if (consecutive >= 2) speechAt = now;
-              const delay = pause();
-              if (
-                delay &&
-                speechAt &&
-                now - start >= 1200 &&
-                now - speechAt >= delay
-              )
-                finish();
-            }
+            inspect
           );
         } catch {
-          /* Manual finish and segment limits still work. */
+          /* Use browser speech activity below. */
         }
       }
-      onStart(finish);
+      if (!disconnect) {
+        const tick = window.setInterval(() => inspect(0), 100);
+        disconnect = () => {
+          window.clearInterval(tick);
+          onLevel(0);
+        };
+      }
+      onStart(track);
     });
   } finally {
-    stopTracks(stream);
     disconnect?.();
   }
 }

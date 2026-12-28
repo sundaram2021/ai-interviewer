@@ -11,7 +11,6 @@ import {
 } from 'react';
 import type { Choice, Selection } from './model';
 import {
-  type Account,
   type Grant,
   loadModels,
   loginDevice,
@@ -20,6 +19,15 @@ import {
   SessionError,
 } from './browser';
 
+import {
+  forgetGrant,
+  remember,
+  renew,
+  sameLogin,
+  savedGrant,
+  storageKey,
+} from './remember';
+
 function message(error: unknown) {
   return error instanceof Error
     ? error.message
@@ -27,9 +35,9 @@ function message(error: unknown) {
 }
 
 function usePlanSession() {
-  const current = useRef<Account | null>(null);
+  const current = useRef<Grant | null>(null);
   const pendingLogin = useRef<AbortController | null>(null);
-  const renewing = useRef<Promise<Grant> | null>(null);
+  const renewing = useRef<Promise<void> | null>(null);
   const [account, setAccount] = useState('');
   const [challenge, show] = useState<Challenge | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
@@ -39,35 +47,65 @@ function usePlanSession() {
     selected.current = value;
     updateModel(value);
   }, []);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const latest = useRef(0);
   const [generation, reset] = useState(0);
+
+  const [end, setEnd] = useState(0);
+  const clear = useCallback(() => {
+    const session = current.current;
+    current.current = null;
+    renewing.current = null;
+    if (session) forgetGrant(session);
+    setChoices([]);
+    setModel('');
+    setAccount('');
+    setEnd(0);
+    setError('');
+    latest.current = 0;
+    reset((id) => id + 1);
+  }, [setModel]);
 
   const getTicket = useCallback(async () => {
     const session = current.current;
     if (!session) throw new Error('Sign in with ChatGPT first.');
     if (session.expires - Date.now() < 60_000) {
-      renewing.current ??= request<Grant>('renew', {
-        ticket: session.ticket,
-      }).finally(() => {
-        renewing.current = null;
+      renewing.current ??= renew(
+        session,
+        () => current.current === session
+      ).finally(() => {
+        if (current.current === session) renewing.current = null;
       });
-      const grant = await renewing.current;
-      if (current.current !== session) throw new Error('Session ended.');
-      Object.assign(session, grant);
+      try {
+        await renewing.current;
+      } catch (err) {
+        if (
+          current.current === session &&
+          err instanceof SessionError &&
+          err.status === 401
+        )
+          clear();
+        throw err;
+      }
     }
+    if (current.current !== session) throw new Error('Session ended.');
     return session.ticket;
-  }, []);
+  }, [clear]);
 
   const refresh = useCallback(async () => {
     const session = current.current;
     if (!session) return;
     try {
       const previous = await getTicket();
-      const { models, ticket } = await loadModels(previous);
+      const { models, ticket, account, end } = await loadModels(previous);
       if (session !== current.current || session.ticket !== previous) return;
       session.ticket = ticket;
+      session.end = end;
+      setAccount(account);
+      setEnd(end);
+      const stored = savedGrant();
+      if (stored && stored.ticket === previous) remember(session);
       setChoices(models);
       if (!latest.current) setModel(models[0]?.slug || '');
       else if (!models.some((item) => item.slug === selected.current))
@@ -80,15 +118,56 @@ function usePlanSession() {
       );
     } catch (err) {
       if (session !== current.current) return;
-      if (err instanceof SessionError && [401, 403].includes(err.status)) {
+      if (err instanceof SessionError && err.status === 401) {
+        clear();
+        return;
+      }
+      if (err instanceof SessionError && err.status === 403) {
         setModel('');
         setChoices([]);
       }
       setError(message(err));
     }
-  }, [getTicket, setModel]);
+  }, [getTicket, setModel, clear]);
 
-  useLossWarning(Boolean(account));
+  useEffect(() => {
+    let disposed = false;
+    const restore = async () => {
+      const saved = savedGrant();
+      if (saved && !current.current) {
+        current.current = saved;
+        await refresh();
+      }
+      if (!disposed) setBusy(false);
+    };
+    // Do not start two model requests during the development effect replay.
+    const timer = window.setTimeout(() => void restore(), 0);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!end) return;
+    const timeout = window.setTimeout(clear, Math.max(0, end - Date.now()));
+    const sync = (event: StorageEvent) => {
+      if (event.key !== storageKey && event.key !== null) return;
+      const session = current.current;
+      if (!session) return;
+      const saved = savedGrant();
+      if (!saved || !sameLogin(saved, session)) {
+        clear();
+        return;
+      }
+      if (saved.expires > session.expires) Object.assign(session, saved);
+    };
+    window.addEventListener('storage', sync);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('storage', sync);
+    };
+  }, [end, clear]);
 
   const signIn = async () => {
     if (pendingLogin.current) return;
@@ -101,6 +180,8 @@ function usePlanSession() {
       if (controller.signal.aborted) return;
       latest.current = 0;
       current.current = session;
+      remember(session);
+      setEnd(session.end);
       setAccount(session.account);
       await refresh();
     } catch (err) {
@@ -122,23 +203,19 @@ function usePlanSession() {
   }, []);
 
   const signOut = async () => {
-    if (!window.confirm('Sign out and clear all work in this tab?')) return;
+    if (
+      !window.confirm('Sign out on this browser and clear any open interviews?')
+    )
+      return;
     const session = current.current;
-    current.current = null;
-    setChoices([]);
-    setModel('');
-    setAccount('');
-    setError('');
-    reset((id) => id + 1);
+    clear();
     if (!session) return;
     setBusy(true);
     const result = await request<{ cleared: boolean }>('logout', {
       ticket: session.ticket,
     }).catch(() => null);
     if (!result?.cleared)
-      setError(
-        'Session cleared in this tab. The server could not confirm sign-out.'
-      );
+      setError('Local sign-in cleared. The server could not confirm sign-out.');
     setBusy(false);
   };
 
@@ -152,17 +229,12 @@ function usePlanSession() {
         void refresh();
     };
     const interval = window.setInterval(update, 5 * 60_000);
-    const leave = () => {
-      const ticket = current.current?.ticket;
-      current.current = null;
-      if (ticket) void request('logout', { ticket }, true).catch(() => {});
-    };
     window.addEventListener('focus', update);
-    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', update);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('focus', update);
-      window.removeEventListener('pagehide', leave);
+      document.removeEventListener('visibilitychange', update);
     };
   }, [account, refresh]);
 

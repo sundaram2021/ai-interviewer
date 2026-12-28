@@ -5,7 +5,7 @@
   flex-direction: column;
   background: radial-gradient(
     ellipse 60% 65% at 50% 35%,
-    #11231c80,
+    #16234980,
     transparent
   );
 }
@@ -25,7 +25,7 @@
 }
 .account button {
   gap: 7px;
-  color: #d5dcda;
+  color: #d5d9e4;
   flex: none;
 }
 .setup {
@@ -40,13 +40,11 @@
   color: var(--muted);
   margin: 8px 0 32px;
 }
-.setup form,
-.settings {
+.setup form {
   display: grid;
   gap: 22px;
 }
-.setup label,
-.settings label {
+.setup label {
   display: block;
   font-size: 14px;
   margin: 0 0 9px;
@@ -61,7 +59,7 @@ select,
   background: var(--panel);
   border: 1px solid #ffffff24;
   border-radius: 11px;
-  color: #e4eeea;
+  color: #e4e9f6;
   padding-inline: 14px;
   font-size: 15px;
 }
@@ -78,8 +76,7 @@ select:hover,
   flex: none;
   color: var(--muted);
 }
-.setup small,
-.settings small {
+.setup small {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
@@ -98,7 +95,7 @@ select:hover,
   min-height: 100dvh;
   background: radial-gradient(
     ellipse 60% 45% at 50% 27%,
-    #11231f73,
+    #17265073,
     transparent
   );
 }
@@ -123,13 +120,9 @@ select:hover,
   font-size: 15px;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
-  color: #d1d9d7;
+  color: #d1d6e3;
 }
-.room-header > .square {
-  border-radius: 50%;
-  width: 40px;
-  height: 40px;
-}
+
 .interview {
   display: flex;
   align-items: center;
@@ -157,7 +150,7 @@ select:hover,
   position: absolute;
   inset: -8% 0;
   z-index: -1;
-  background: radial-gradient(#aedfcd35 0.8px, transparent 1px) center/15px 15px;
+  background: radial-gradient(#a9bcff35 0.8px, transparent 1px) center/15px 15px;
   mask-image: radial-gradient(closest-side, black 20%, transparent);
 }
 .channel {
@@ -184,7 +177,7 @@ select:hover,
   content: '';
   position: absolute;
   inset: -5%;
-  background: radial-gradient(closest-side, #69f6bf2b, transparent);
+  background: radial-gradient(closest-side, #5a89ff38, transparent);
   z-index: -1;
   opacity: 0;
   transition: opacity 0.12s;
@@ -193,7 +186,7 @@ select:hover,
   opacity: calc(0.5 + var(--level) * 0.5);
 }
 .channel.on .mic-led {
-  stroke: #b0ffe1;
+  stroke: #c9e0ff;
   stroke-width: calc(4.5px + 2px * var(--level));
 }
 .channel span {
@@ -211,7 +204,7 @@ select:hover,
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #68706e;
+  background: #616b7c;
   margin-right: 9px;
   vertical-align: 2px;
 }
@@ -219,8 +212,8 @@ select:hover,
   color: var(--ink);
 }
 .channel.on i {
-  background: var(--mint);
-  box-shadow: 0 0 12px #69f8b89c;
+  background: var(--accent);
+  box-shadow: 0 0 12px #6b97ff9c;
 }
 .signal {
   display: flex;
@@ -231,26 +224,79 @@ select:hover,
   min-width: 0;
 }
 .signal p {
-  color: #bed7ce;
+  color: #c4d3f0;
   font-size: 14px;
   min-height: 3em;
 }
-.bars {
-  display: flex;
+.signal canvas {
   width: 100%;
-  height: clamp(46px, 8vh, 88px);
-  align-items: center;
-  justify-content: center;
-  gap: 2.2%;
+  height: clamp(48px, 9vh, 88px);
+  color: var(--accent);
+  mask-image: linear-gradient(90deg, transparent, #000 14%, #000 98%);
 }
-.bars i {
-  background: var(--mint);
-  width: 1.65%;
-  border-radius: 8px;
-  transform: scaleY(calc(0.085 + var(--level) * 0.92));
-  transition: transform 85ms;
-  min-height: 30%;
-  opacity: calc(0.52 + var(--level) * 0.48);
+.channel::after {
+  content: '';
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 76%;
+  aspect-ratio: 1;
+  border: 1px solid #8fbcff87;
+  border-radius: 50%;
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.channel.left.on::after,
+.stage[data-sound] .channel.right.on::after {
+  animation: resonance 1.35s ease-out infinite;
+}
+.channel.left.on .studio-mic,
+.stage[data-sound] .channel.right.on .studio-mic {
+  animation: float-mic 1.65s ease-in-out infinite alternate;
+}
+.channel.on .studio-mic {
+  scale: calc(1 + var(--level) * 0.04);
+  transition:
+    scale 100ms ease-out,
+    filter 0.25s;
+}
+.channel.left.on .mic-led,
+.stage[data-sound] .channel.right.on .mic-led {
+  animation: light-mic 0.85s ease-in-out infinite alternate;
+}
+@keyframes light-mic {
+  from {
+    filter: drop-shadow(0 0 3px #649bff);
+  }
+  to {
+    filter: drop-shadow(0 0 11px #5187ff);
+    stroke: #eff8ff;
+  }
+}
+@keyframes float-mic {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -5px;
+  }
+}
+@keyframes resonance {
+  from {
+    transform: translate(-50%, -50%) scale(0.58);
+    opacity: 0.6;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1.24);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .channel.on .studio-mic {
+    scale: 1;
+  }
 }
 .captions {
   width: min(90%, 860px);
@@ -260,7 +306,7 @@ select:hover,
   font-size: 12px;
   letter-spacing: 0.15em;
   text-transform: uppercase;
-  color: var(--mint);
+  color: var(--accent);
   font-weight: 550;
 }
 .captions h1 {
@@ -280,7 +326,7 @@ select:hover,
 .answer p {
   font-size: 17px;
   line-height: 1.55;
-  color: #bcc8c4;
+  color: #bdc6d8;
   max-height: 4.65em;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -288,7 +334,7 @@ select:hover,
   margin-inline: auto;
 }
 .answer strong {
-  color: var(--mint);
+  color: var(--accent);
   font-size: 0.85em;
   font-weight: 550;
   margin-right: 10px;
@@ -319,9 +365,7 @@ select:hover,
   padding: 0 22px;
   border-radius: 30px;
 }
-.dock .primary {
-  min-width: 178px;
-}
+
 .end {
   background: #2b191b;
   color: #ffa9a8;
@@ -330,10 +374,7 @@ select:hover,
 .end:hover:enabled {
   background: #4b2425;
 }
-.secondary {
-  border: 1px solid #fff3;
-  color: var(--muted);
-}
+
 @media (max-width: 700px) {
   .room-header {
     gap: 14px;
@@ -356,15 +397,7 @@ select:hover,
     font-size: 12px;
     width: 120%;
   }
-  .bars {
-    gap: 2.7%;
-  }
-  .bars i {
-    width: 3.35%;
-  }
-  .bars i:nth-child(even) {
-    display: none;
-  }
+
   .captions h1 {
     font-size: clamp(19px, 5.25vw, 23px);
     max-height: 32dvh;
@@ -384,9 +417,6 @@ select:hover,
     min-width: 0 !important;
     gap: 7px;
     padding: 0 clamp(9px, 3.9vw, 22px);
-  }
-  .dock button.secondary {
-    width: 100%;
   }
 }
 @media (max-width: 360px) {

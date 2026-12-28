@@ -181,7 +181,9 @@ test('device login needs same-origin consent and supports cancel', async () => {
 test('account catalog, refresh rotation, session isolation and logout', async () => {
   const { auth, login } = tab();
   const session = await login();
+  assert.ok(Math.abs(session.end - Date.now() - 10 * 60 * 60 * 1000) < 5000);
   const initial = await auth('models', session);
+  assert.equal(initial.end, session.end);
   assert.deepEqual(
     initial.models.map((m) => m.slug),
     ['first', 'chosen']
@@ -192,6 +194,7 @@ test('account catalog, refresh rotation, session isolation and logout', async ()
   assert.equal(refreshed.models.at(-1).slug, 'future');
   await tab().auth('models', initial, 401);
   const rotated = await auth('renew', refreshed);
+  assert.equal(rotated.end, session.end);
   await auth('models', refreshed, 401);
   assert.equal((await auth('models', rotated)).models[0].slug, 'after-renewal');
   assert.equal((await auth('logout', rotated)).cleared, true);

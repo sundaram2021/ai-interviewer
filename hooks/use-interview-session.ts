@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { postWithRetry } from '@/lib/voice/retry';
 import { emptyContext, normalizeContext } from '@/lib/context';
 import { usePlan } from '@/lib/chatgpt/provider';
 import type {
@@ -36,22 +37,23 @@ export function useInterviewSession({
       try {
         const controller = new AbortController();
         abort.current = controller;
-        const response = await fetch('/api/interview', {
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(120_000),
-          ]),
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            selection: await select(),
-            userId,
-            profile,
-            candidateName,
-            targetRole,
-            context: { ...contextRef.current, messages },
-          }),
-        });
+        const response = await postWithRetry(
+          '/api/interview',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              selection: await select(),
+              userId,
+              profile,
+              candidateName,
+              targetRole,
+              context: { ...contextRef.current, messages },
+            }),
+          },
+          controller.signal,
+          120_000
+        );
         const data =
           (await response.json()) as Partial<InterviewResponseBody> & {
             error?: string;
@@ -61,7 +63,7 @@ export function useInterviewSession({
         }
 
         if (!data.content?.trim() || !data.context)
-          throw new Error('The reply was incomplete. Retry this turn.');
+          throw new Error('The interviewer could not complete this reply.');
         const next = normalizeContext(data.context);
         contextRef.current = next;
         setCompacted(Boolean(data.compacted));

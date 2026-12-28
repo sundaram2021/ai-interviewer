@@ -39,7 +39,7 @@ const limits = {
   },
 };
 const renewalPeriod = 5 * 60_000;
-const lifetime = 8 * 60 * 60 * 1000;
+const lifetime = 10 * 60 * 60 * 1000;
 const endpoint = 'https://app.invalid/api/chatgpt';
 
 // The SDK handler runs in-process. Its cookie and record are private to this
@@ -209,6 +209,7 @@ export async function advance(ticket: string, pending: boolean) {
   return {
     ticket: await seal(id, next),
     account: status.user?.email || 'ChatGPT',
+    end,
     expires: Math.min(end, Date.now() + renewalPeriod),
   };
 }

@@ -105,9 +105,12 @@ globalThis.fetch = async (input, init) => {
     // that the client starts playing before the entire body arrives.
     const body = new ReadableStream({
       async start(stream) {
-        stream.enqueue(new Uint8Array(24001));
+        const tone = Buffer.alloc(48000);
+        for (let i = 0; i < 24000; ++i)
+          tone.writeInt16LE(Math.round(3000 * Math.sin(i * 0.08)), 2 * i);
+        stream.enqueue(tone.subarray(0, 24001));
         await new Promise((resolve) => setTimeout(resolve, 350));
-        stream.enqueue(new Uint8Array(23999));
+        stream.enqueue(tone.subarray(24001));
         stream.close();
       },
     });

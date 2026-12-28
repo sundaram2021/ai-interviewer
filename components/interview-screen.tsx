@@ -6,7 +6,8 @@ import { useSpeechRecognition } from '@/hooks/use-speech-recognition';
 import { useSpeechSynthesis } from '@/hooks/use-speech-synthesis';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { InterviewControls, RoomHeader } from './interview-controls';
-import { MicrophoneStage } from './microphone-stage';
+import { useLossWarning } from '@/lib/chatgpt/provider';
+import { MicrophoneStage, useWaveform } from './microphone-stage';
 
 interface InterviewScreenProps {
   userId: string;
@@ -23,17 +24,10 @@ export function InterviewScreen(props: InterviewScreenProps) {
   const [answer, setAnswer] = useState('');
   const [question, setQuestion] = useState('');
   const [turn, setTurn] = useState(0);
-  const [pause, setPause] = useState(1400);
-  const delay = useRef(pause);
+  useLossWarning(true);
   const speechAt = useRef(0);
   const active = useRef(false);
-  const stage = useRef<HTMLDivElement>(null);
-  const meter = useCallback((volume: number) => {
-    stage.current?.style.setProperty(
-      '--level',
-      String(Math.min(1, volume * 9))
-    );
-  }, []);
+  const { stage, meter } = useWaveform();
   const noteWord = useCallback(() => {
     speechAt.current = Date.now();
   }, []);
@@ -45,7 +39,6 @@ export function InterviewScreen(props: InterviewScreenProps) {
     startLive: live.start,
     stopLive: live.stop,
     lastWord: useCallback(() => speechAt.current, []),
-    pause: useCallback(() => delay.current, []),
   });
   const { record, cancelRecording } = recorder;
   const { speak, stop } = voice;
@@ -53,34 +46,30 @@ export function InterviewScreen(props: InterviewScreenProps) {
 
   // Each interview has a single owner of the audio devices. Await the speaker
   // before opening the microphone and release it before asking the next turn.
-  const run = useCallback(
-    async (initial: string | null, retryAudio = false) => {
-      let text = initial;
-      while (active.current) {
-        if (text === null) {
-          speechAt.current = 0;
-          if (!retryAudio) setAnswer('');
-          text = await record(retryAudio);
-          retryAudio = false;
-          if (!active.current || !text) return;
-          setAnswer(text);
-        }
-        const reply = await ask(
-          text
-            ? [...contextRef.current.messages, { role: 'user', content: text }]
-            : []
-        );
-        if (!active.current || !reply?.content) return;
-        append([{ role: 'assistant', content: reply.content }]);
-        setTurn((n) => n + 1);
+  const run = useCallback(async () => {
+    let text: string | null = '';
+    while (active.current) {
+      if (text === null) {
+        speechAt.current = 0;
         setAnswer('');
-        setQuestion(reply.content);
-        await speak(reply.content);
-        text = null;
+        text = await record();
+        if (!active.current || !text) return;
+        setAnswer(text);
       }
-    },
-    [record, ask, append, contextRef, speak]
-  );
+      const reply = await ask(
+        text
+          ? [...contextRef.current.messages, { role: 'user', content: text }]
+          : []
+      );
+      if (!active.current || !reply?.content) return;
+      append([{ role: 'assistant', content: reply.content }]);
+      setTurn((n) => n + 1);
+      setAnswer('');
+      setQuestion(reply.content);
+      await speak(reply.content);
+      text = null;
+    }
+  }, [record, ask, append, contextRef, speak]);
 
   const shutDown = useCallback(() => {
     active.current = false;
@@ -90,7 +79,7 @@ export function InterviewScreen(props: InterviewScreenProps) {
 
   useEffect(() => {
     active.current = true;
-    const timer = window.setTimeout(() => void run(''), 0);
+    const timer = window.setTimeout(() => void run(), 0);
     window.addEventListener('pagehide', shutDown);
     return () => {
       window.clearTimeout(timer);
@@ -100,35 +89,30 @@ export function InterviewScreen(props: InterviewScreenProps) {
   }, [run, shutDown]);
 
   const recording = recorder.phase === 'recording';
-  const playing = voice.phase !== 'idle';
-  const status = session.loading
-    ? question
-      ? 'Considering your answer…'
-      : 'Preparing your first question…'
-    : voice.phase === 'buffering'
-      ? 'Preparing audio…'
-      : playing
-        ? 'Interviewer speaking'
-        : recording
-          ? 'Listening'
-          : recorder.phase === 'opening'
-            ? 'Connecting microphone…'
-            : recorder.phase === 'transcribing'
-              ? 'Transcribing…'
-              : session.error || recorder.error
-                ? 'Paused'
-                : 'Getting ready…';
+  useEffect(() => {
+    if (!recording && voice.phase !== 'speaking') meter(0);
+  }, [recording, voice.phase, meter]);
+  const status = session.error
+    ? 'Interview unavailable'
+    : session.loading
+      ? question
+        ? 'Considering your answer…'
+        : 'Preparing your first question…'
+      : voice.phase === 'buffering'
+        ? 'Preparing audio…'
+        : voice.phase === 'speaking'
+          ? 'Interviewer speaking'
+          : recorder.phase === 'transcribing'
+            ? 'Transcribing…'
+            : recorder.phase === 'recovering'
+              ? 'Reconnecting…'
+              : recording
+                ? 'Listening'
+                : 'Connecting microphone…';
   const failure = session.error || recorder.error;
   return (
     <div className="room">
-      <RoomHeader
-        targetRole={targetRole}
-        pause={pause}
-        onPauseChange={(ms) => {
-          delay.current = ms;
-          setPause(ms);
-        }}
-      />
+      <RoomHeader targetRole={targetRole} />
       <main className="interview">
         <MicrophoneStage
           stage={stage}
@@ -162,22 +146,6 @@ export function InterviewScreen(props: InterviewScreenProps) {
         </div>
       </main>
       <InterviewControls
-        recording={recording}
-        playing={playing}
-        retryTurn={!!session.error}
-        retryAudio={recorder.retryable}
-        busy={
-          session.loading ||
-          recorder.phase === 'transcribing' ||
-          recorder.phase === 'opening'
-        }
-        onRetryAudio={() => void run(null, true)}
-        onAction={() => {
-          prime();
-          if (playing) stop();
-          else if (recording) recorder.finish();
-          else void run(session.error ? answer : null);
-        }}
         onEnd={() => {
           shutDown();
           onReset();

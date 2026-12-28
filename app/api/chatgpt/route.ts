@@ -41,7 +41,12 @@ export async function POST(request: Request) {
           },
           false
         );
-        return json({ models, ticket });
+        return json({
+          models,
+          ticket,
+          account: session.record.user?.email || 'ChatGPT',
+          end: session.end,
+        });
       }
       default:
         return json({ error: 'Unknown action.' }, 400);

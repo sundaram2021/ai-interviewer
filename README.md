@@ -28,24 +28,25 @@ This integration is separate from OpenAI’s [partner website sign-in](https://d
 
 ### During an interview
 
-- Allow mic access. The interviewer speaks first. **Skip audio** opens your mic immediately. The full question stays on screen.
-- After you speak, a 1.4-second pause sends your answer. **Finish answer** sends it immediately. Open **Interview settings** for a shorter 0.8-second pause, a longer 4-second pause, manual control or a different model. Settings leave the interview running.
-- Live answer captions use browser speech recognition when available. Your browser may send audio to its speech service. The interview can run without live captions.
-- **Retry transcription** reuses failed segments in this tab. **Record again** discards them. **Retry this turn** resends an already transcribed answer without recording it again.
-- **End interview** releases the mic and clears your profile and conversation. You can set up another interview with the same account. **Sign out** clears the session.
+- Allow microphone access when prompted. The interviewer speaks first. Once you see **Listening**, answer out loud. You can take time to think before you start.
+- Your mic lights up and the waveform moves as you speak. About 1.15 seconds of quiet after speech sends your answer. The app opens the mic again after the next question.
+- Live captions use browser speech recognition when available. Your browser may send audio to its speech service. Live captions can also recover an answer if the speech service fails.
+- The app retries temporary failures and reconnects a lost mic automatically. If both transcripts come back empty, say the answer again. If the browser blocks the mic, allow access in site settings.
+- **End interview** is the only in-call button. It releases the mic and clears the profile and conversation. Choose **Sign out** on the setup screen to clear the login across tabs.
 
 ### Session and deployment
 
 - No OAuth client configuration, callback URL, site address or manual key is required. Use the package scripts for development and builds. A build generates a private `.chatgpt-session-key` for the server functions. Keep it out of source control and public assets. A new build ends previous sessions unless you supply a stable, random `LWC_SECRET` unique to this app.
 - Serve over HTTPS with the original host and origin headers preserved. Local development also supports HTTP on localhost and loopback. The app verifies same-origin requests, including on Vercel previews.
-- The current tab holds the work and an encrypted session ticket in memory. Requests also require a separate HttpOnly browser cookie. No account database, browser storage or saved history is used. The session lasts at most eight hours. Sign-out disconnects this app. Reloading or closing the tab clears the work. Browsers control the reload warning and may suppress it, especially on mobile.
+- Sign-in lasts up to 10 hours on the same browser and site. The app saves an encrypted ticket and its expiry times in local storage. Requests also require a separate HttpOnly cookie. Renewal keeps the original deadline. Clearing site data, switching preview URLs or blocking storage can require signing in again.
+- The profile, recordings and conversation stay in tab memory while in use. Reloading or closing the tab clears the interview. The app has no account database or saved interview history.
 - Prompts pass through the server. Model requests use `store: false`. Providers apply their own policies. Keep request bodies, codes, authorization headers and cookies out of logs. The SDK limits responses to 30 per minute per session per worker. Configure additional rate limits at the hosting layer for public deployments.
 
 ## How it works
 
 - **Profile** — `/api/analyze` verifies the public username through GitHub. If configured, Exa retrieves supporting profile and README text in parallel. The chosen model extracts role-specific evidence.
 - **Interview** — `/api/interview` sends the conversation and profile to the same account's selected model. The interviewer can request one Exa lookup for current facts. Earlier turns are summarized by that model at 85% of the configured budget, targeting 45%. Set `CONTEXT_WINDOW_TOKENS` to fit the smallest model you intend to use. For voice turns, the server requests low reasoning effort only when the selected model lists support for it.
-- **Microphone** — The browser records up to six 28-second segments per answer (2 minutes 48 seconds). Each segment uploads through `/api/speech` to Saaras v4 while capture continues on the same mic track. The app joins results in recording order. Failed uploads stay in tab memory until retry, replacement or exit.
+- **Microphone** — An AudioWorklet captures mono input in 40 ms frames. The app keeps 400 ms before speech, adjusts for input volume and encodes 16 kHz WAV. MediaRecorder provides a fallback. Up to six 28-second segments upload through `/api/speech` to Saaras v4. Capture continues during uploads and results are joined in order.
 - **Playback** — After a complete model reply, the server forwards Bulbul v4 Flash audio as a stream of 24 kHz, 16-bit PCM. Web Audio schedules chunks on arrival. If playback cannot start, the browser tries its own voice. The question remains readable if audio fails. Host proxies must allow streaming without buffering. GitHub, Sarvam and Exa are separate from the ChatGPT allowance.
 - **Privacy** — The selected model receives role, candidate profile and transcript. Avoid sharing confidential material. The app gathers interview evidence without making hiring decisions.
 
@@ -70,4 +71,4 @@ pnpm test
 CHROMIUM_PATH=/path/to/chromium pnpm test:browser
 ```
 
-The tests alternate requests between two production servers with simulated device approval, GitHub, speech and Responses traffic. They check consent, account model selection, renewal, tab isolation, profile analysis, interview history, compaction and failure handling. The browser suite uses Chromium with synthetic microphone input and a delayed two-packet audio stream. It exercises sign-in, code copying, playback, silence detection, device loss, retries and a full segment rollover. Its timing diagnostic measures the end of synthetic input to the first queued audio buffer with local providers. Measure real model latency, playback quality and usage with your intended accounts before publishing.
+The tests alternate requests between two production servers with simulated device approval, GitHub, speech and Responses traffic. They check consent, account model selection, renewal, browser isolation, profile analysis, interview history, compaction and failure handling. The browser suite uses Chromium with synthetic microphone input and a delayed two-packet audio stream. It exercises sign-in, code copying, session restoration, cross-tab sign-out, playback, quiet input, silence detection, device loss, retries and a full segment rollover. Its timing diagnostic measures the end of synthetic input to the first queued audio buffer with local providers. Measure real model latency, playback quality and usage with your intended accounts before publishing.

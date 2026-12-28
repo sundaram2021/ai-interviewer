@@ -123,7 +123,8 @@ export function ProfileModal({ onComplete, prime }: ProfileModalProps) {
         </button>
         <small>
           Questions use your ChatGPT plan’s Codex allowance. Sarvam handles
-          voice. Refreshing clears this session.
+          voice. Answers send automatically when you stop speaking. Refreshing
+          clears your interview.
         </small>
       </form>
     </>

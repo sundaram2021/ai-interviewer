@@ -49,17 +49,18 @@ after(async () => {
 });
 
 async function setup(t, width = 1366, height = 820) {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width, height },
     permissions: ['clipboard-read', 'clipboard-write'],
   });
+  const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   t.after(async () => {
     if (errors.length) console.error(errors);
     if (!t.passed) console.log(await page.locator('body').innerText());
-    await page.close();
+    await context.close();
     assert.deepEqual(errors, []);
   });
   await page.addInitScript(() => {
@@ -98,13 +99,40 @@ async function setup(t, width = 1366, height = 820) {
   return { page, button };
 }
 
-test('stream playback starts before packet two, real capture and retries preserve the answer', async (t) => {
+async function syntheticInput(page, duration = 0.65, volume = 0.08) {
+  await page.evaluate(
+    ({ duration, volume }) => {
+      const ctx = new AudioContext();
+      window.endedAt = [];
+      navigator.mediaDevices.getUserMedia = async () => {
+        await ctx.resume();
+        const output = ctx.createMediaStreamDestination();
+        window.tracks.push(...output.stream.getTracks());
+        const source = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.value = volume;
+        source.connect(gain).connect(output);
+        source.onended = () => window.endedAt.push(performance.now());
+        source.start(ctx.currentTime + 0.1);
+        source.stop(ctx.currentTime + 0.1 + duration);
+        return output.stream;
+      };
+    },
+    { duration, volume }
+  );
+}
+
+test('quiet input, auto-send, streaming and transparent retries keep one answer', async (t) => {
   const { page, button } = await setup(t);
   const turns = [];
-  let uploads = 0;
+  const clips = [];
+  await syntheticInput(page, 0.95, 0.004);
   await page.route('**/api/speech?mode=stt', (route) => {
-    uploads++;
-    if (uploads === 1) return route.fulfill({ status: 503, json: {} });
+    const body = route.request().postDataBuffer();
+    const at = body.indexOf('RIFF');
+    if (at >= 0)
+      clips.push(body.subarray(at, at + 8 + body.readUInt32LE(at + 4)));
+    if (clips.length === 1) return route.fulfill({ status: 503, json: {} });
     return route.continue();
   });
   await page.route('**/api/interview', (route) => {
@@ -114,40 +142,44 @@ test('stream playback starts before packet two, real capture and retries preserv
     return route.continue();
   });
   await button('Start interview').click();
-  await page.getByText('Listening', { exact: true }).waitFor();
+  await page.locator('.stage[data-sound] .channel.left.on').waitFor();
+  assert.deepEqual(await page.getByRole('button').allTextContents(), [
+    'End interview',
+  ]);
+  await page.locator('.stage[data-sound] .channel.right.on').waitFor();
   const times = await page.evaluate(() => window.audioStarts);
   assert.ok(
     times.length >= 2 && times.at(-1) - times[0] > 180,
     'audio was buffered instead of streamed'
   );
-  await page.waitForTimeout(550);
-  await button('Finish answer').click();
-  await button('Retry transcription').click();
-  await button('Retry this turn').click();
   await page.getByText('How did you test that queue?').waitFor();
+  assert.equal(clips.length, 2);
+  assert.deepEqual(clips[0], clips[1]);
+  assert.equal(clips[0].readUInt32LE(24), 16000);
+  assert.equal(clips[0].readUInt16LE(22), 1);
+  assert.ok(clips[0].length > 30000);
+  let peak = 0;
+  for (let i = 44; i < clips[0].length; i += 2)
+    peak = Math.max(peak, Math.abs(clips[0].readInt16LE(i)));
+  assert.ok(peak > 1000, 'quiet audio was lost');
   assert.deepEqual(turns[1], turns[2]);
   assert.equal(turns[2].at(-1).content, 'I built a queue.');
-  assert.equal(uploads, 2);
-  await button('Skip audio').click();
   await page.getByText('Listening', { exact: true }).waitFor();
   await button('End interview').click();
   await page.getByLabel('Target role').waitFor();
   await page.waitForFunction(() =>
     window.tracks.every((t) => t.readyState === 'ended')
   );
-  assert.equal(uploads, 2);
+  assert.equal(clips.length, 2);
 });
 
-test('mobile handles mic denial, device loss, manual finish and sign out', async (t) => {
+test('mobile resumes after permission and input device changes without manual controls', async (t) => {
   const { page, button } = await setup(t, 390, 844);
   await page.evaluate(() => (window.deny = true));
   await button('Start interview').click();
   await page.getByText(/Allow microphone access in your browser/).waitFor();
-  await button('Interview settings').click();
-  await page.getByLabel('Send my answer').selectOption('0');
-  await button('Close settings').click();
   await page.evaluate(() => (window.deny = false));
-  await button('Start mic').click();
+  await page.context().grantPermissions(['microphone']);
   await page.getByText('Listening', { exact: true }).waitFor();
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -157,15 +189,114 @@ test('mobile handles mic denial, device loss, manual finish and sign out', async
     window.tracks.at(-1).dispatchEvent(new Event('ended'))
   );
   await page.getByText(/Microphone disconnected/).waitFor();
-  await button('Start mic').click();
+  await page.waitForFunction(() => window.tracks.length === 2);
   await page.getByText('Listening', { exact: true }).waitFor();
-  await page.waitForTimeout(500);
-  await button('Finish answer').click();
-  await page.getByText('How did you test that queue?').waitFor();
+  assert.equal(await page.getByRole('button').count(), 1);
+  assert.equal(await page.locator('.warning').count(), 0);
   await button('End interview').click();
+});
+
+test('empty transcript automatically listens again without submitting a blank answer', async (t) => {
+  const { page, button } = await setup(t);
+  await syntheticInput(page);
+  let answers = 0;
+  let uploads = 0;
+  await page.route('**/api/interview', (route) => {
+    if (route.request().postDataJSON().context.messages.length) answers++;
+    return route.continue();
+  });
+  await page.route('**/api/speech?mode=stt', (route) => {
+    uploads++;
+    return route.fulfill({
+      json: { transcript: uploads === 1 ? '' : 'A queue' },
+    });
+  });
+  await button('Start interview').click();
+  await page
+    .getByText('How did you test that queue?')
+    .waitFor({ timeout: 15000 });
+  assert.equal(uploads, 2);
+  assert.equal(answers, 1);
+  assert.equal(await page.evaluate(() => window.tracks.length), 2);
+  await button('End interview').click();
+});
+
+test('initial silence waits, a short pause is ignored, and background sound allows turn completion', async (t) => {
+  const { page, button } = await setup(t);
+  await page.evaluate(() => {
+    const ctx = new AudioContext();
+    navigator.mediaDevices.getUserMedia = async () => {
+      await ctx.resume();
+      const output = ctx.createMediaStreamDestination();
+      const tone = ctx.createOscillator();
+      const gain = ctx.createGain();
+      tone.connect(gain).connect(output);
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.setValueAtTime(0.1, now + 2);
+      gain.gain.setValueAtTime(0.005, now + 2.55);
+      gain.gain.setValueAtTime(0.09, now + 3.25);
+      gain.gain.setValueAtTime(0.005, now + 3.95);
+      tone.start(now);
+      return output.stream;
+    };
+  });
+  const clips = [];
+  await page.route('**/api/speech?mode=stt', (route) => {
+    const body = route.request().postDataBuffer();
+    clips.push(body.readUInt32LE(body.indexOf('RIFF') + 40) / 32000);
+    return route.continue();
+  });
+  await button('Start interview').click();
+  await page
+    .getByText('How did you test that queue?')
+    .waitFor({ timeout: 15000 });
+  assert.equal(clips.length, 1);
+  assert.ok(clips[0] > 2 && clips[0] < 3.5);
+  await button('End interview').click();
+});
+
+test('ten hour browser sign-in survives reload and new tabs, then clears everywhere on logout', async (t) => {
+  const { page, button } = await setup(t);
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  assert.doesNotMatch(
+    storage,
+    /test@example|test-access|test-refresh|fixture|Backend Engineer|TEST-CODE/
+  );
+  const [cookie] = (await page.context().cookies()).filter((c) =>
+    c.name.startsWith('ai-interviewer-')
+  );
+  assert.ok(cookie.httpOnly && cookie.sameSite === 'Strict');
+  assert.ok(Math.abs(cookie.expires - Date.now() / 1000 - 36000) < 30);
+  // Restore after the initial five-minute refresh window and check that
+  // subsequent tabs use the rotated binding without another approval.
+  await page.evaluate(() => {
+    const key = 'ai-interviewer.login.v1';
+    const grant = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...grant, expires: Date.now() - 1 })
+    );
+  });
   page.on('dialog', (d) => d.accept());
+  await page.reload();
+  await page.getByLabel('Target role').waitFor();
+  assert.equal(await page.getByLabel('Target role').inputValue(), '');
+  assert.equal(
+    await page.getByLabel('ChatGPT model').inputValue(),
+    'after-renewal'
+  );
+  const second = await page.context().newPage();
+  await second.goto(origin);
+  await second.getByLabel('Target role').waitFor({ timeout: 5000 });
   await button('Sign out').click();
+  await second
+    .getByRole('button', { name: 'Continue with ChatGPT' })
+    .waitFor({ timeout: 5000 });
+  await second.close();
+  await page.reload();
   await button('Continue with ChatGPT').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
 });
 
 test('rolling segments use one live mic during a slow upload and keep transcript order', async (t) => {
@@ -184,18 +315,15 @@ test('rolling segments use one live mic during a slow upload and keep transcript
     transcript.push(route.request().postDataJSON().context.messages);
     return route.continue();
   });
+  await syntheticInput(page, 29.6);
   await button('Start interview').click();
   await page.getByText('Listening', { exact: true }).waitFor();
-  await button('Interview settings').click();
-  await page.getByLabel('Send my answer').selectOption('0');
-  await button('Close settings').click();
   await page.waitForRequest('**/api/speech?mode=stt', { timeout: 34000 });
   assert.deepEqual(
     await page.evaluate(() => window.tracks.map((t) => t.readyState)),
     ['live']
   );
-  await page.waitForTimeout(700);
-  await button('Finish answer').click();
+
   await page.getByText('How did you test that queue?').waitFor();
   assert.equal(parts, 2);
   assert.equal(transcript.at(-1).at(-1).content, 'part 1 part 2');
@@ -204,28 +332,10 @@ test('rolling segments use one live mic during a slow upload and keep transcript
 
 test('measure end of test input to the first queued reply with simulated providers', async (t) => {
   const { page, button } = await setup(t);
-  await page.evaluate(() => {
-    const ctx = new AudioContext();
-    window.endedAt = [];
-    navigator.mediaDevices.getUserMedia = async () => {
-      await ctx.resume();
-      const output = ctx.createMediaStreamDestination();
-      const source = ctx.createOscillator();
-      source.connect(output);
-      source.onended = () => window.endedAt.push(performance.now());
-      source.start();
-      source.stop(ctx.currentTime + 0.6);
-      return output.stream;
-    };
-  });
+  await syntheticInput(page);
   await button('Start interview').click();
   const samples = [];
-  for (let i = 1; i <= 6; i++) {
-    if (i === 4) {
-      await button('Interview settings').click();
-      await page.getByLabel('Send my answer').selectOption('800');
-      await button('Close settings').click();
-    }
+  for (let i = 1; i <= 3; i++) {
     await page.getByText('Listening', { exact: true }).waitFor();
     const first = await page.evaluate(() => window.audioStarts.length);
     await page.waitForFunction((n) => window.audioStarts.length > n, first);
@@ -241,8 +351,7 @@ test('measure end of test input to the first queued reply with simulated provide
     'Synthetic end-of-input to first queued PCM chunk (ms): ' +
       samples.join(', ')
   );
-  assert.ok(samples.slice(0, 3).every((value) => value > 1200 && value < 3500));
-  assert.ok(samples.slice(3).every((value) => value > 680 && value < 2900));
+  assert.ok(samples.every((value) => value > 1000 && value < 3000));
 });
 
 test('a voice outage leaves captions, and permission granted after exit releases the mic', async (t) => {
@@ -270,4 +379,42 @@ test('a voice outage leaves captions, and permission granted after exit releases
   await page.evaluate(() => window.grant());
   await page.waitForFunction(() => window.tracks[0].readyState === 'ended');
   await page.getByLabel('Target role').waitFor();
+});
+
+test('browser captions rescue an empty transcript, including words delivered on stop', async (t) => {
+  const { page, button } = await setup(t);
+  await syntheticInput(page);
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      start(track) {
+        window.sameInput = track === window.tracks.at(-1);
+        this.onresult({
+          results: [{ isFinal: false, 0: { transcript: 'I built' } }],
+        });
+      }
+      stop() {
+        setTimeout(() => {
+          this.onresult({
+            results: [{ isFinal: true, 0: { transcript: 'I built a queue.' } }],
+          });
+          this.onend?.();
+        }, 45);
+      }
+      abort() {}
+    };
+  });
+  await page.route('**/api/speech?mode=stt', (route) =>
+    route.fulfill({ json: { transcript: '' } })
+  );
+  const answers = [];
+  await page.route('**/api/interview', (route) => {
+    const { messages } = route.request().postDataJSON().context;
+    if (messages.length) answers.push(messages.at(-1).content);
+    return route.continue();
+  });
+  await button('Start interview').click();
+  await page.getByText('How did you test that queue?').waitFor();
+  assert.ok(await page.evaluate(() => window.sameInput));
+  assert.deepEqual(answers, ['I built a queue.']);
+  await button('End interview').click();
 });

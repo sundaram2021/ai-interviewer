@@ -97,7 +97,8 @@ export function SignIn() {
             <p>
               This server can list models and send prompts using your ChatGPT
               plan’s Codex allowance. Your password stays with OpenAI. Continue
-              only if you trust this site.
+              only if you trust this site. This browser remembers your login for
+              up to 10 hours. Sign out on shared devices.
             </p>
             <button
               type="button"
