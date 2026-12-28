@@ -1,243 +1,74 @@
 # AI Voice Interviewer
 
-An elegant, latency-optimized, voice-based technical interviewer. The candidate enters a target role and a GitHub username or profile URL, and the AI conducts a tailored interview in natural Indian English. It addresses the candidate by name, chooses questions dynamically, listens for answers, and speaks each response aloud.
+Practice a technical interview out loud. Sign in with ChatGPT, enter your target role and public GitHub profile, then answer one question at a time. ChatGPT handles profile analysis, questions, follow-ups and conversation summaries. Sarvam handles speech.
 
-Built with **Next.js (App Router)**, **Claude Haiku 5.5** via `@ai-sdk/anthropic`, **Sarvam AI** for speech-to-text and text-to-speech, and **Exa** for GitHub profile scraping plus optional live web search. There is no server database: the browser keeps the session, and the server compacts long conversations on demand.
+The studio shows the full question above your live answer. The microphones are drawn in React with inline SVG. Their lights and the waveform respond to audio levels.
 
-## Features
+## Run locally
 
-- **Role-aware interviews**: questions are calibrated to the target role and the candidate's profile.
-- **Verified GitHub onboarding**: accepts `octocat` or `https://github.com/octocat`; unknown accounts are rejected.
-- **Dynamic questioning**: no fixed script, no repeated questions, and a different opening each session.
-- **Candidate name**: the AI greets the candidate by first name and uses it sparingly.
-- **Live captions**: the candidate's speech appears while speaking; the interviewer's words appear as audio plays.
-- **Natural turn-taking**: auto-stops after 4 seconds of silence and handles long answers in 28-second segments.
-- **Long conversations**: provider-native compaction with a manual summary fallback.
-- **Optional web search**: the interviewer can look up current, specific facts before asking a question.
-- **No resume upload** and no external memory service.
+Use Node.js 22 or later and pnpm.
 
-## How It Works
-
-```mermaid
-graph TD
-    subgraph Onboarding ["Onboarding"]
-        A["Role + GitHub username/URL"] --> B("Profile Modal")
-        B -->|POST| C{"/api/analyze"}
-        C -->|Username lookup| D["GitHub API"]
-        C -->|Scrape profile + README| E["Exa"]
-        D --> F["Claude Haiku 5.5"]
-        E --> F
-        F -->|Distilled profile + name| G["Browser sessionStorage"]
-    end
-
-    subgraph Interview ["Interview Loop"]
-        H["Candidate speaks"] --> I("MediaRecorder + Web Speech")
-        I -->|Audio| J{"/api/speech?mode=stt"}
-        J --> K["Sarvam STT"]
-        K --> L["Transcript"]
-        L --> M{"/api/interview"}
-        M -->|Optional| N["Exa search_web tool"]
-        M -->|85% context used| O["Context compaction"]
-        O --> P["Claude Haiku 5.5"]
-        N --> P
-        P --> Q["Next question"]
-        Q --> R{"/api/speech?mode=tts"}
-        R --> S["Sarvam TTS"]
-        S --> T["Playback + captions"]
-        T --> I
-    end
-```
-
-## Tech Stack
-
-| Layer | Choice |
-| --- | --- |
-| Framework | Next.js 16 (App Router), React 19, TypeScript strict mode |
-| Interview model | Claude Haiku 5.5 (`claude-haiku-5-5`), low effort, thinking disabled |
-| Speech-to-text | Sarvam `saaras:v4`, `en-IN` |
-| Text-to-speech | Sarvam TTS, `en-IN`, with browser speech synthesis fallback |
-| Profile + search | Exa, GitHub public API |
-| Persistence | Browser `sessionStorage` only |
-| Styling | Tailwind CSS 4, lucide-react icons |
-
-## Project Structure
-
-```text
-app/
-  api/analyze/route.ts      GitHub verification + candidate profile analysis
-  api/interview/route.ts    Interview reply, web search tool, compaction
-  api/speech/route.ts       Sarvam STT/TTS proxy
-  page.tsx                  Page shell
-components/
-  profile-modal.tsx         Role + GitHub onboarding
-  interviewer-container.tsx Session restore, header, start/reset
-  interview-screen.tsx      Voice loop orchestration
-  interview-controls.tsx    Mic, captions, playback state
-  interview-status.tsx      Loading, recording, errors, compaction badge
-  end-interview.tsx         End and start-over action
-hooks/
-  use-audio-recorder.ts     Mic capture, VAD, 28s segments, STT
-  use-speech-recognition.ts Browser live captions
-  use-speech-synthesis.ts   TTS playback + word-by-word captions
-  use-interview-session.ts  Context state and API calls
-  use-interview-start.ts    Initial greeting and cleanup
-lib/
-  prompts.ts                Interview prompt, guardrails, compaction prompts
-  compaction*.ts            Native/manual context compaction
-  context*.ts, tokens.ts    Context normalization, budgets, token estimates
-  github.ts                 Username parsing, lookup, display name
-  exa-client.ts             GitHub scraping and web search
-  interview-tools.ts        `search_web` AI SDK tool
-  llm.ts                    Anthropic model + provider options
-  sarvam-client.ts          Sarvam STT/TTS calls
-  interview-session.ts      sessionStorage persistence
-  types.ts                  Shared types
-```
-
-## Context Management
-
-The server is stateless, so the client sends `{ userId, profile, candidateName, targetRole, context }` on every turn.
-
-- `context.messages` holds verbatim turns since the last compaction.
-- `context.summary` holds a rolling text summary used after manual compaction.
-- `context.nativeBlock` holds Anthropic's opaque, signed compaction block when native compaction succeeds.
-- `context.baseline` stores the previous call's exact `usage.inputTokens` and message count.
-- The stable system prompt (profile + role + candidate name) uses ephemeral prompt caching.
-
-Compaction behavior:
-
-1. Project tokens as `baseline.inputTokens + estimateTokens(new messages)`.
-2. Trigger at `COMPACT_TRIGGER_RATIO` (default `0.85`) or the hard ceiling.
-3. Compute the summary budget dynamically from `tokensToFree`, then keep the newest messages.
-4. Prefer native `compaction: { type: 'summarize' }`; fall back to a manual Haiku summary.
-5. Replay the signed native block first. If the provider rejects it, retry with the text summary.
-
-Replies are capped at 300 output tokens. The system prompt asks for one question per turn, under 60 words, in TTS-friendly prose.
-
-## API Routes
-
-### `POST /api/analyze`
-
-Multipart form data: `role` and `githubUrl`. `githubUrl` may be a bare username, `@username`, or a GitHub profile URL.
-
-The route verifies the account through the GitHub API, scrapes the profile and README through Exa, then asks Claude for a compact profile. If GitHub's unauthenticated rate limit is hit, Exa page text is used as a fallback; if neither source confirms the account, the request returns `400`.
-
-```json
-{
-  "success": true,
-  "userId": "uuid",
-  "profile": "Background: ...\nRole-relevant evidence: ...\nSuggested interview focus: ...",
-  "mostUsedLanguage": "TypeScript",
-  "activeness": "high",
-  "candidateName": "Ada Lovelace",
-  "targetRole": "Senior Backend Engineer"
-}
-```
-
-### `POST /api/interview`
-
-```json
-{
-  "userId": "uuid",
-  "profile": "distilled candidate profile",
-  "candidateName": "Ada Lovelace",
-  "targetRole": "Senior Backend Engineer",
-  "context": {
-    "summary": null,
-    "nativeBlock": null,
-    "messages": [{ "role": "user", "content": "..." }],
-    "baseline": { "inputTokens": 12000, "messageCount": 8 }
-  }
-}
-```
-
-Returns the next interviewer turn, updated context, compaction metadata, and exact token usage:
-
-```json
-{
-  "role": "assistant",
-  "content": "That sounds interesting. How do you handle retries?",
-  "context": { "...": "updated context" },
-  "compacted": false,
-  "compactionMethod": null,
-  "usage": {
-    "inputTokens": 12000,
-    "outputTokens": 64,
-    "cacheReadTokens": 0,
-    "cacheWriteTokens": 0
-  }
-}
-```
-
-The route exposes one server-side tool, `search_web`, and allows up to four model steps per turn. Search results are treated as untrusted data and are never read aloud.
-
-### `/api/speech`
-
-- `POST /api/speech?mode=stt` with multipart `file` returns `{ "transcript": "..." }`.
-- `POST /api/speech?mode=tts` with `{ "text": "..." }` returns `{ "audio": "BASE64" }`.
-
-## Client Behavior
-
-- `useAudioRecorder` requests the microphone, records with `MediaRecorder`, and auto-stops after **4 seconds of silence**. It also stops at **28 seconds** per segment, then the screen continues recording up to **6 segments** for a long answer.
-- ASR interim activity is used as a silence gate, so a slow first transcript does not cause an early stop.
-- `useSpeechRecognition` provides browser live captions. It needs Chrome or Edge with the Web Speech API.
-- `useSpeechSynthesis` plays Sarvam audio and reveals captions as playback progresses, falling back to `window.speechSynthesis`.
-- `useInterviewSession` owns the context, posts turns, and persists the session to `sessionStorage`.
-- Restored sessions without a real candidate name or target role are discarded.
-
-## Setup
-
-Prerequisites: Node.js 20.9+ and pnpm.
-
-```bash
-pnpm install
-```
-
-Create `.env.local` (or `.env`) with:
-
-```env
-ANTHROPIC_API_KEY="your-anthropic-key"
-ANTHROPIC_MODEL="claude-haiku-5-5"
-
-CONTEXT_WINDOW_TOKENS=1000000
-COMPACT_TRIGGER_RATIO=0.85
-COMPACT_TARGET_RATIO=0.45
-COMPACT_MIN_RECENT_MESSAGES=4
-COMPACT_RETRY_GAP=4
-COMPACT_MODE=auto
-
-SARVAM_API_KEY="your-sarvam-key"
-EXA_API_KEY="your-exa-key"
-```
-
-`COMPACT_MODE` accepts `auto`, `native`, or `manual`.
-
-Run the app:
-
-```bash
+```sh
+pnpm install --frozen-lockfile
+# Add SARVAM_API_KEY to .env.local for voice. EXA_API_KEY is optional.
 pnpm dev
 ```
 
-Open `http://localhost:3000`, allow microphone access, then enter a target role and GitHub username.
+Open [localhost:3000](http://localhost:3000). Use HTTPS outside localhost. The server needs `SARVAM_API_KEY` for speech and can use `EXA_API_KEY` for optional search. Keep both server-side. ChatGPT sign-in requires no developer API key.
 
-## Scripts
+### ChatGPT sign-in
 
-| Command | Purpose |
-| --- | --- |
-| `pnpm dev` | Start the development server |
-| `pnpm build` | Production build |
-| `pnpm start` | Serve the production build |
-| `pnpm lint` | Run ESLint |
-| `pnpm format` | Format with Prettier |
-| `pnpm format:check` | Check formatting |
-| `pnpm exec tsc --noEmit` | Type-check without emitting |
+1. Choose **Continue with ChatGPT**. Read the consent notice before requesting a code. Only connect to a deployment you trust.
+2. Select **Copy**, open the approval page and paste the one-time code **only on auth.openai.com**. Never share it. Keep the app tab open. Some accounts require enabling device code login in ChatGPT security settings.
+3. Enter the role and GitHub username or URL. Choose a model and press **Start interview**. The app starts with the first visible model returned for your account. The list refreshes on sign-in, when you return after a minute, every five minutes while visible, and on demand. New models appear when the provider exposes them in this catalog.
 
-## Limitations and Troubleshooting
+This follows [ChessGPT](https://github.com/sundaram2021/chess-gpt) and uses the third-party [OpenCore SDK](https://loginwithchatgpt.dev/docs/concepts/security) with the public Codex device flow. OpenAI may show **Codex CLI** when you approve. You authorize this server to list models and make requests using your account’s Codex allowance. This grant has no per-request spending limit. Each model call can consume quota, including retries. The app has no developer API key fallback.
 
-- **Microphone access** requires `localhost` or HTTPS.
-- **Sarvam STT** accepts at most about 30 seconds per request; the client splits long answers into 28-second segments.
-- **Live captions** depend on the browser's Web Speech API and are not available in Firefox.
-- **GitHub API** allows 60 unauthenticated requests per hour per IP. Analyze falls back to Exa, then rejects the request if the account still cannot be verified.
-- **API key precedence**: a shell-exported `ANTHROPIC_API_KEY` overrides the file value. If the app suddenly returns `401`, run `unset ANTHROPIC_API_KEY` before `pnpm dev`.
-- **Session scope**: state lives in `sessionStorage`, so it survives a refresh in the same tab but not a new tab or a cleared browser session.
-- **No resume upload** is supported by design; candidate evidence comes from GitHub and the live conversation.
+This integration is separate from OpenAI’s [partner website sign-in](https://developers.openai.com/siwc/website). Availability depends on the account, workspace policies and continued compatibility with the SDK. Check provider terms and usage controls before a public rollout.
+
+### During an interview
+
+- Allow microphone access when prompted. The interviewer speaks first. Once you see **Listening**, answer out loud. You can take time to think before you start.
+- Your mic lights up and the waveform moves as you speak. About 1.15 seconds of quiet after speech sends your answer. The app opens the mic again after the next question.
+- Live captions use browser speech recognition when available. Your browser may send audio to its speech service. Live captions can also recover an answer if the speech service fails.
+- The app retries temporary failures and reconnects a lost mic automatically. If both transcripts come back empty, say the answer again. If the browser blocks the mic, allow access in site settings.
+- **End interview** is the only in-call button. It releases the mic and clears the profile and conversation. Choose **Sign out** on the setup screen to clear the login across tabs.
+
+### Session and deployment
+
+- No OAuth client configuration, callback URL, site address or manual key is required. Use the package scripts for development and builds. A build generates a private `.chatgpt-session-key` for the server functions. Keep it out of source control and public assets. A new build ends previous sessions unless you supply a stable, random `LWC_SECRET` unique to this app.
+- Serve over HTTPS with the original host and origin headers preserved. Local development also supports HTTP on localhost and loopback. The app verifies same-origin requests, including on Vercel previews.
+- Sign-in lasts up to 10 hours on the same browser and site. The app saves an encrypted ticket and its expiry times in local storage. Requests also require a separate HttpOnly cookie. Renewal keeps the original deadline. Clearing site data, switching preview URLs or blocking storage can require signing in again.
+- The profile, recordings and conversation stay in tab memory while in use. Reloading or closing the tab clears the interview. The app has no account database or saved interview history.
+- Prompts pass through the server. Model requests use `store: false`. Providers apply their own policies. Keep request bodies, codes, authorization headers and cookies out of logs. The SDK limits responses to 30 per minute per session per worker. Configure additional rate limits at the hosting layer for public deployments.
+
+## How it works
+
+- **Profile** — `/api/analyze` verifies the public username through GitHub. If configured, Exa retrieves supporting profile and README text in parallel. The chosen model extracts role-specific evidence.
+- **Interview** — `/api/interview` sends the conversation and profile to the same account's selected model. The interviewer can request one Exa lookup for current facts. Earlier turns are summarized by that model at 85% of the configured budget, targeting 45%. Set `CONTEXT_WINDOW_TOKENS` to fit the smallest model you intend to use. For voice turns, the server requests low reasoning effort only when the selected model lists support for it.
+- **Microphone** — An AudioWorklet captures mono input in 40 ms frames. The app keeps 400 ms before speech, adjusts for input volume and encodes 16 kHz WAV. MediaRecorder provides a fallback. Up to six 28-second segments upload through `/api/speech` to Saaras v4. Capture continues during uploads and results are joined in order.
+- **Playback** — After a complete model reply, the server forwards Bulbul v4 Flash audio as a stream of 24 kHz, 16-bit PCM. Web Audio schedules chunks on arrival. If playback cannot start, the browser tries its own voice. The question remains readable if audio fails. Host proxies must allow streaming without buffering. GitHub, Sarvam and Exa are separate from the ChatGPT allowance.
+- **Privacy** — The selected model receives role, candidate profile and transcript. Avoid sharing confidential material. The app gathers interview evidence without making hiring decisions.
+
+### Optional context settings
+
+| Server variable | Default | Purpose |
+| --- | --- | --- |
+| `CONTEXT_WINDOW_TOKENS` | 64000 | Conversation budget |
+| `COMPACT_TRIGGER_RATIO` | 0.85 | Start summarizing older turns |
+| `COMPACT_TARGET_RATIO` | 0.45 | Target fraction of the budget after summarization |
+| `COMPACT_MIN_RECENT_MESSAGES` | 4 | Minimum recent messages to keep |
+| `COMPACT_RETRY_GAP` | 4 | Messages between summary attempts |
+
+## Checks
+
+```sh
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm build
+pnpm test
+# Use an installed Chromium binary or run pnpm exec playwright-core install chromium
+CHROMIUM_PATH=/path/to/chromium pnpm test:browser
+```
+
+The tests alternate requests between two production servers with simulated device approval, GitHub, speech and Responses traffic. They check consent, account model selection, renewal, browser isolation, profile analysis, interview history, compaction and failure handling. The browser suite uses Chromium with synthetic microphone input and a delayed two-packet audio stream. It exercises sign-in, code copying, session restoration, cross-tab sign-out, playback, quiet input, silence detection, device loss, retries and a full segment rollover. Its timing diagnostic measures the end of synthetic input to the first queued audio buffer with local providers. Measure real model latency, playback quality and usage with your intended accounts before publishing.

@@ -1,11 +1,5 @@
 import type { ChatMessage, InterviewContext } from './types';
-import {
-  estimateMessagesTokens,
-  estimateTokens,
-  estimateUnknownTokens,
-} from './tokens';
-
-export type CompactMode = 'auto' | 'native' | 'manual';
+import { estimateMessagesTokens, estimateTokens } from './tokens';
 
 export interface ContextBudgets {
   windowTokens: number;
@@ -27,7 +21,7 @@ function envNumber(name: string, fallback: number, min: number, max: number) {
 
 export function getBudgets(): ContextBudgets {
   const windowTokens = Math.floor(
-    envNumber('CONTEXT_WINDOW_TOKENS', 1_000_000, 10_000, 10_000_000)
+    envNumber('CONTEXT_WINDOW_TOKENS', 64_000, 10_000, 10_000_000)
   );
   const triggerRatio = envNumber('COMPACT_TRIGGER_RATIO', 0.85, 0.05, 0.98);
   const targetRatio = envNumber('COMPACT_TARGET_RATIO', 0.45, 0.05, 0.9);
@@ -52,12 +46,6 @@ export function getBudgets(): ContextBudgets {
   };
 }
 
-export function getCompactMode(): CompactMode {
-  const value = (process.env.COMPACT_MODE || 'auto').toLowerCase();
-  if (value === 'native' || value === 'manual') return value;
-  return 'auto';
-}
-
 export function projectTokens(context: InterviewContext, profile: string) {
   if (context.baseline) {
     const delta = context.messages.slice(context.baseline.messageCount);
@@ -67,7 +55,7 @@ export function projectTokens(context: InterviewContext, profile: string) {
   return (
     estimateMessagesTokens(context.messages) +
     estimateTokens(profile) +
-    estimateUnknownTokens(context.nativeBlock) +
+    estimateTokens(context.summary || '') +
     500
   );
 }

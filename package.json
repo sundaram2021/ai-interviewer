@@ -3,19 +3,24 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "test": "node --test tests/plan.test.mjs",
+    "dev": "node scripts/prepare-session.mjs && next dev",
+    "build": "node scripts/prepare-session.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx}\"",
-    "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx}\""
+    "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx}\"",
+    "test:browser": "node --test tests/studio.test.mjs"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.91",
-    "ai": "^7.0.156",
+    "@fontsource-variable/geist": "6.0.1",
+    "@fontsource-variable/source-serif-4": "5.2.9",
+    "@opencoredev/loginwithchatgpt-server": "0.3.0",
     "exa-js": "^2.13.0",
+    "jose": "^6.3.1",
     "lucide-react": "^1.17.0",
     "next": "16.2.7",
+    "openai": "^7.82.1",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
@@ -27,6 +32,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.7",
     "eslint-config-prettier": "^10.1.8",
+    "playwright-core": "1.58.2",
     "prettier": "^3.8.4",
     "tailwindcss": "^4",
     "typescript": "^5"

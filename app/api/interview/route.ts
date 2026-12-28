@@ -1,23 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { APICallError, generateText, stepCountIs } from 'ai';
-import { anthropicModel, replyProviderOptions } from '@/lib/llm';
+import { getModel } from '@/lib/chatgpt/model';
+import { planFailure } from '@/lib/chatgpt/errors';
 import { normalizeContext, STARTER_MESSAGE } from '@/lib/context';
 import { getBudgets, projectTokens, shouldCompact } from '@/lib/context-budget';
 import { buildModelMessages, compactContext } from '@/lib/compaction';
-import { buildCachedSystem } from '@/lib/prompts';
-import { searchWebTool } from '@/lib/interview-tools';
+import { buildSystemPrompt } from '@/lib/prompts';
+import { interviewReply } from '@/lib/interview-tools';
 import type { InterviewResponseBody } from '@/lib/types';
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
-
-function isRejectedBlockError(error: unknown) {
-  return (
-    error instanceof APICallError &&
-    (error.statusCode === 400 || error.statusCode === 422)
-  );
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -46,56 +35,30 @@ export async function POST(req: NextRequest) {
 
     const budgets = getBudgets();
     const projectedTokens = projectTokens(context, profile);
-    let compacted = false;
-    let compactionMethod: 'native' | 'manual' | null = null;
-
+    const generate = await getModel(body.selection, req.signal, 'voice');
+    const previous = context;
     if (shouldCompact(projectedTokens, context, budgets.retryGapMessages)) {
-      const outcome = await compactContext({
+      context = await compactContext(
+        generate,
         context,
-        profile,
-        targetRole,
-        candidateName,
         projectedTokens,
-      });
-      context = outcome.context;
-      compacted = outcome.compacted;
-      compactionMethod = outcome.method;
-    }
-
-    const system = buildCachedSystem(profile, targetRole, candidateName);
-    const generateReply = () =>
-      generateText({
-        model: anthropicModel,
-        system,
-        messages: buildModelMessages(context),
-        tools: { search_web: searchWebTool },
-        stopWhen: stepCountIs(4),
-        maxOutputTokens: 300,
-        providerOptions: replyProviderOptions,
-      });
-
-    let result;
-    try {
-      result = await generateReply();
-    } catch (error) {
-      if (!context.nativeBlock || !context.summary) throw error;
-      if (!isRejectedBlockError(error)) throw error;
-      console.error(
-        'Native compaction block could not be replayed; using text summary.',
-        error
+        targetRole
       );
-      context = { ...context, nativeBlock: null };
-      result = await generateReply();
     }
-
-    const content = result.text.trim();
-    if (!content) throw new Error('Model returned an empty response');
-
+    const compacted = previous !== context;
+    const compactionMethod = compacted ? 'manual' : null;
+    const result = await interviewReply(
+      generate,
+      buildSystemPrompt(profile, targetRole, candidateName),
+      buildModelMessages(context)
+    );
+    const content = result.text;
+    if (!content) throw new Error('Empty interview reply');
     const usage = {
-      inputTokens: result.usage.inputTokens ?? 0,
-      outputTokens: result.usage.outputTokens ?? 0,
-      cacheReadTokens: result.usage.inputTokenDetails.cacheReadTokens ?? 0,
-      cacheWriteTokens: result.usage.inputTokenDetails.cacheWriteTokens ?? 0,
+      inputTokens: result.usage?.input_tokens ?? 0,
+      outputTokens: result.usage?.output_tokens ?? 0,
+      cacheReadTokens: result.usage?.input_tokens_details?.cached_tokens ?? 0,
+      cacheWriteTokens: 0,
     };
 
     context = {
@@ -117,10 +80,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(payload);
   } catch (error: unknown) {
-    console.error('Interview route error:', error);
-    return NextResponse.json(
-      { error: getErrorMessage(error, 'Failed in interview execution') },
-      { status: 500 }
-    );
+    return planFailure(error);
   }
 }

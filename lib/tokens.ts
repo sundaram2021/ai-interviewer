@@ -16,12 +16,3 @@ export function estimateMessagesTokens(messages: ChatMessage[]): number {
     0
   );
 }
-
-export function estimateUnknownTokens(value: unknown): number {
-  if (!value) return 0;
-  try {
-    return estimateTokens(JSON.stringify(value));
-  } catch {
-    return 0;
-  }
-}

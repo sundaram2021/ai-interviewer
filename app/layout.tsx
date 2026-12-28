@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/source-serif-4/wght-italic.css';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'AI Voice Interviewer',
-  description: 'A voice interviewer powered by candidate profile memory.',
+  description:
+    'Practice a technical interview out loud with ChatGPT. Get questions based on your target role and public GitHub projects.',
 };
 
 export default function RootLayout({
