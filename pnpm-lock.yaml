@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@opencoredev/loginwithchatgpt-server':
+        specifier: 0.3.0
+        version: 0.3.0
       exa-js:
         specifier: ^2.13.0
         version: 2.13.0
@@ -452,6 +455,14 @@ packages:
   '@nolyfill/is-core-module@1.0.39':
     resolution: {integrity: sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==}
     engines: {node: '>=12.4.0'}
+
+  '@opencoredev/loginwithchatgpt-core@0.3.0':
+    resolution: {integrity: sha512-z+jejndykUnS9vD36ui7dZ+L4Z9/RSJtCGLobBuzEot/5riNM5FppHkRk6d+QMz/NVX3ysvhmYD8m3mLYBqYYw==}
+    engines: {node: '>=18'}
+
+  '@opencoredev/loginwithchatgpt-server@0.3.0':
+    resolution: {integrity: sha512-GMiXcwMMkBaaVn4oG3sHvC10Fz0e6hSRutl4ewywyzdJIyNhp2u/NZAqFPvxrr3wVCeqprXtecWBAUeCUVa/tQ==}
+    engines: {node: '>=18'}
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -2448,6 +2459,12 @@ snapshots:
       fastq: 1.20.1
 
   '@nolyfill/is-core-module@1.0.39': {}
+
+  '@opencoredev/loginwithchatgpt-core@0.3.0': {}
+
+  '@opencoredev/loginwithchatgpt-server@0.3.0':
+    dependencies:
+      '@opencoredev/loginwithchatgpt-core': 0.3.0
 
   '@opentelemetry/api@1.9.1':
     optional: true

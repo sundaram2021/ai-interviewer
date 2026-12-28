@@ -136,8 +136,9 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
 
           <PlanControls disabled={loading} />
           <p className="text-xs leading-5 text-zinc-400">
-            Questions and profile analysis use your ChatGPT plan. Sarvam handles
-            voice. {account && 'Refreshing clears this session.'}
+            Questions and profile analysis use your ChatGPT plan’s Codex
+            allowance. Sarvam handles voice.{' '}
+            {account && 'Refreshing clears this session.'}
           </p>
           {error && (
             <p className="text-sm text-amber-500 font-medium">{error}</p>

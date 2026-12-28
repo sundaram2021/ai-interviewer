@@ -10,7 +10,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 A stateless, browser-session voice interviewer. The candidate supplies a target role and a GitHub username or URL. The app verifies the account, builds a role-specific candidate profile with the selected ChatGPT model, then runs a spoken interview through Sarvam STT/TTS. The interviewer addresses the candidate by name, chooses questions dynamically, and can call an Exa web-search tool for current facts.
 
-Stack: Next.js 16 App Router, React 19, TypeScript strict, ChatGPT plan access via OAuth and the OpenAI Responses SDK, Sarvam speech APIs, Exa, Tailwind CSS 4. Package manager: pnpm.
+Stack: Next.js 16 App Router, React 19, TypeScript strict, Codex device sign-in via OpenCore and the OpenAI Responses SDK, Sarvam speech APIs, Exa, Tailwind CSS 4. Package manager: pnpm.
 
 ## Commands
 
@@ -64,7 +64,7 @@ Before committing, run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm build`.
 
 ## Environment
 
-Run `pnpm setup:chatgpt` for local sign-in and configure `SARVAM_API_KEY` for speech. Search is optional. See `.env.example` for hosted approval and context settings.
+ChatGPT sign-in needs no setup. Use the package scripts to generate the private build key. Configure `SARVAM_API_KEY` for speech. Search is optional. See `.env.example` for context settings.
 
 ## Known gotchas
 

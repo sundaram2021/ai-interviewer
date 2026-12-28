@@ -1,22 +1,12 @@
 'use client';
 
 import { LockKeyhole, RefreshCw } from 'lucide-react';
+import { SignIn } from './sign-in';
 import { usePlan } from '@/lib/chatgpt/provider';
 
 export function PlanControls({ disabled = false }: { disabled?: boolean }) {
-  const {
-    account,
-    registration,
-    cancel,
-    model,
-    choices,
-    setModel,
-    busy,
-    signIn,
-    signOut,
-    refresh,
-    error,
-  } = usePlan();
+  const { account, model, choices, setModel, busy, signOut, refresh, error } =
+    usePlan();
   return (
     <div className="space-y-2 text-xs text-zinc-400">
       {account ? (
@@ -66,16 +56,7 @@ export function PlanControls({ disabled = false }: { disabled?: boolean }) {
           </div>
         </>
       ) : (
-        <button
-          type="button"
-          data-oai-siwc-button=""
-          aria-describedby="chatgpt-privacy"
-          onClick={signIn}
-          disabled={busy}
-          className="flex w-full items-center justify-center rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
-        >
-          {busy ? 'Connecting…' : 'Continue with ChatGPT'}
-        </button>
+        <SignIn className="flex w-full items-center justify-center rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50" />
       )}
       {!account && (
         <p
@@ -87,28 +68,10 @@ export function PlanControls({ disabled = false }: { disabled?: boolean }) {
             className="mt-0.5 size-3.5 shrink-0 text-zinc-400"
           />
           <span>
-            We don’t save your ChatGPT account details, profile or interview.
-            Refreshing clears this session.
+            We don’t keep your account details, profile or interview after this
+            session. Refreshing clears this session.
           </span>
         </p>
-      )}
-      {busy && !account && (
-        <button
-          type="button"
-          className="w-full text-center underline"
-          onClick={cancel}
-        >
-          Cancel
-        </button>
-      )}
-      {registration && (
-        <details className="text-left text-xs">
-          <summary className="cursor-pointer">Local sign-in details</summary>
-          <p className="mt-1 break-all">
-            To reuse this registration on this computer, set{' '}
-            <code>CHATGPT_LOCAL_CLIENT_ID={registration}</code> in .env.local.
-          </p>
-        </details>
       )}
       {error && (
         <p className="text-amber-400" role="alert">

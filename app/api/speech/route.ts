@@ -5,12 +5,12 @@ import { transcribeAudio, synthesizeSpeech } from '@/lib/sarvam-client';
 
 export async function POST(req: NextRequest) {
   try {
-    await readSession(req.headers.get('X-Plan-Session') || '');
     const { searchParams } = new URL(req.url);
     const mode = searchParams.get('mode');
 
     if (mode === 'stt') {
       const formData = await req.formData();
+      await readSession(String(formData.get('ticket') || ''));
       const file = formData.get('file') as File | null;
       if (
         !(file instanceof File) ||
@@ -35,7 +35,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === 'tts') {
-      const { text } = await req.json();
+      const { text, ticket } = await req.json();
+      await readSession(ticket);
       if (typeof text !== 'string' || !text.trim() || text.length > 2000) {
         return NextResponse.json(
           { error: 'Missing text content' },

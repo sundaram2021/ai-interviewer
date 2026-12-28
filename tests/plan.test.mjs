@@ -1,50 +1,87 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer, request as relay } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { exercise } from './workflow.mjs';
 
 const port = process.env.TEST_PORT || '3761';
 const origin = 'http://127.0.0.1:' + port;
-let server;
+const children = [];
+let proxy;
+let worker = 0;
 before(async () => {
-  server = spawn(
-    process.execPath,
-    [
-      '--import',
-      './tests/fake-provider.mjs',
-      'node_modules/next/dist/bin/next',
-      'start',
-      '-H',
-      '127.0.0.1',
-      '-p',
-      port,
-    ],
-    {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        CHATGPT_ORIGIN: origin,
-        CHATGPT_LOCAL_CLIENT_ID: '',
-        CHATGPT_HOST_ID: 'urn:uuid:' + randomUUID(),
-        CHATGPT_SESSION_SECRET: randomBytes(32).toString('hex'),
-        NEXT_TELEMETRY_DISABLED: '1',
-        EXA_API_KEY: '',
-        SARVAM_API_KEY: 'fixture',
-        CONTEXT_WINDOW_TOKENS: '10000',
-        NODE_ENV: 'production',
-      },
-    }
+  const ports = [Number(port) + 100, Number(port) + 200];
+  await Promise.all(
+    ports.map(async (workerPort) => {
+      const server = spawn(
+        process.execPath,
+        [
+          '--import',
+          './tests/fake-provider.mjs',
+          'node_modules/next/dist/bin/next',
+          'start',
+          '-H',
+          '127.0.0.1',
+          '-p',
+          String(workerPort),
+        ],
+        {
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            LWC_SECRET: '',
+            CHATGPT_ORIGIN: '',
+            CHATGPT_SESSION_SECRET: '',
+            CHATGPT_CLIENT_ID: '',
+            CHATGPT_HOST_ID: '',
+            CHATGPT_PLAN_SCOPE: '',
+            NEXT_TELEMETRY_DISABLED: '1',
+            EXA_API_KEY: '',
+            SARVAM_API_KEY: 'fixture',
+            CONTEXT_WINDOW_TOKENS: '10000',
+            NODE_ENV: 'production',
+          },
+        }
+      );
+      children.push(server);
+      for (let i = 0; i < 120; i++) {
+        if (server.exitCode !== null) break;
+        if (
+          (await fetch('http://127.0.0.1:' + workerPort).catch(() => null))?.ok
+        )
+          return;
+        await wait(100);
+      }
+      throw new Error('Build the app before running the tests.');
+    })
   );
-  for (let i = 0; i < 120; i++) {
-    if (server.exitCode !== null) break;
-    if ((await fetch(origin).catch(() => null))?.ok) return;
-    await wait(100);
-  }
-  throw new Error('Build the app before running the tests.');
+  // Deliver successive browser calls to different workers, like a serverless deployment.
+  proxy = createServer((req, res) => {
+    const upstream = relay(
+      {
+        hostname: '127.0.0.1',
+        port: ports[worker++ % 2],
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      (reply) => {
+        res.writeHead(reply.statusCode, reply.headers);
+        reply.pipe(res);
+      }
+    );
+    upstream.on('error', () => res.writeHead(502).end());
+    req.pipe(upstream);
+  });
+  await new Promise((resolve) =>
+    proxy.listen(Number(port), '127.0.0.1', resolve)
+  );
 });
-after(() => server?.kill());
+after(() => {
+  proxy?.close();
+  for (const child of children) child.kill();
+});
 
 function tab() {
   let cookie = '';
@@ -72,48 +109,73 @@ function tab() {
     assert.equal(res.status, expected, body.error);
     assert.doesNotMatch(
       JSON.stringify(body),
-      /test-access|test-refresh|test-renewed/
+      /test-access|test-refresh|fixture-authorization|fixture-verifier|fixture-account|tokensCipher|deviceAuthId/
     );
     return body;
   }
-  async function login(mode = '', expected = 200) {
-    const { transaction, state, url } = await auth('start');
-    const params = new URL(url).searchParams;
-    assert.equal(params.get('client_id'), 'dynamic_agent_client');
-    assert.equal(params.get('code_challenge_method'), 'S256');
-    assert.equal(params.get('redirect_uri'), origin + '/auth/callback');
-    assert.ok(params.get('scope').includes('chatgpt.tokens.use.direct'));
-    const code = [params.get('nonce'), params.get('code_challenge'), mode].join(
-      '.'
-    );
-    return auth(
-      'complete',
-      {
-        transaction,
-        result: { code, state, client_id: 'oaiapp_fixture' },
-      },
-      expected
-    );
+  async function login() {
+    let step = await auth('device', { consent: true });
+    assert.equal(step.code, 'TEST-CODE');
+    assert.equal(new URL(step.url).origin, 'https://auth.openai.com');
+    for (let i = 0; i < 5 && step.transaction; i++) {
+      if (i) await wait(step.interval + 20);
+      step = await auth('poll', { transaction: step.transaction });
+    }
+    assert.equal(step.account, 'test@example.com');
+    return step;
   }
   return { post, auth, login };
 }
 
-test('login checks origin, state, nonce and granted plan scopes', async () => {
-  const { auth, post, login } = tab();
+test('Vercel preview uses its HTTPS host without site configuration', async () => {
+  const host = 'project-preview-123.vercel.app';
+  const result = await new Promise((resolve, reject) => {
+    const req = relay(
+      origin + '/api/chatgpt',
+      {
+        method: 'POST',
+        headers: {
+          host,
+          origin: 'https://' + host,
+          'content-type': 'application/json',
+          'sec-fetch-site': 'same-origin',
+        },
+      },
+      (res) => {
+        res.resume();
+        resolve({
+          status: res.statusCode,
+          cookie: res.headers['set-cookie']?.[0] || '',
+        });
+      }
+    );
+    req.on('error', reject);
+    req.end(JSON.stringify({ action: 'device', consent: true }));
+  });
+  assert.equal(result.status, 200);
+  assert.match(result.cookie, /^__Host-/);
+  assert.match(result.cookie, /; Secure/i);
+  assert.match(result.cookie, /; HttpOnly/i);
+  assert.match(result.cookie, /; SameSite=Strict/i);
+});
+
+test('device login needs same-origin consent and supports cancel', async () => {
+  const { auth, post } = tab();
+  const start = { action: 'device', consent: true };
   assert.equal(
-    (
-      await post(
-        'chatgpt',
-        { action: 'start' },
-        { origin: 'https://example.org' }
-      )
-    ).status,
+    (await post('chatgpt', start, { origin: 'https://other.example' })).status,
     403
   );
-  const { transaction } = await auth('start');
-  await auth('complete', { transaction, result: { state: 'mismatch' } }, 401);
-  await login('wrong', 401);
-  await login('denied', 403);
+  assert.equal(
+    (await post('chatgpt', start, { 'sec-fetch-site': 'cross-site' })).status,
+    403
+  );
+  await auth('device', {}, 403);
+  const { transaction } = await auth('device', { consent: true });
+  await tab().auth('poll', { transaction }, 401);
+  await auth('models', { ticket: transaction }, 401);
+  await auth('cancel', { transaction });
+  await auth('poll', { transaction }, 401);
 });
 
 test('account catalog, refresh rotation, session isolation and logout', async () => {
@@ -124,13 +186,15 @@ test('account catalog, refresh rotation, session isolation and logout', async ()
     initial.models.map((m) => m.slug),
     ['first', 'chosen']
   );
-  const refreshed = await auth('models', initial);
+  const second = await auth('models', initial);
+  assert.deepEqual(initial.models, second.models);
+  const refreshed = await auth('models', second);
   assert.equal(refreshed.models.at(-1).slug, 'future');
   await tab().auth('models', initial, 401);
   const rotated = await auth('renew', refreshed);
   await auth('models', refreshed, 401);
-  await auth('models', rotated);
-  assert.equal((await auth('logout', rotated)).revoked, true);
+  assert.equal((await auth('models', rotated)).models[0].slug, 'after-renewal');
+  assert.equal((await auth('logout', rotated)).cleared, true);
   await auth('models', rotated, 401);
 });
 

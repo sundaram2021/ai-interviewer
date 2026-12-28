@@ -1,8 +1,9 @@
 import OpenAI from 'openai';
 import type { ResponseInput, Tool } from 'openai/resources/responses/responses';
-import { expired, PlanError, readSession, type Session } from './session';
+import { connection } from './device';
+import { expired, PlanError, readSession } from './session';
 
-const baseURL = 'https://api.openai.com/v1';
+const baseURL = 'https://app.invalid/api/chatgpt';
 export type Choice = { slug: string; display_name: string };
 export type Selection = { ticket: string; model: string };
 
@@ -50,36 +51,6 @@ function failure(status?: number, code?: string | null) {
   );
 }
 
-export async function listModels(session: Session): Promise<Choice[]> {
-  const res = await fetch(baseURL + '/models', {
-    headers: { Authorization: 'Bearer ' + session.access },
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.timeout(15000),
-  }).catch(() => {
-    throw failure();
-  });
-  if (!res.ok) throw failure(res.status);
-  const { models } = await res.json();
-  if (!Array.isArray(models)) throw failure();
-  const choices = new Map<string, Choice>();
-  for (const item of models) {
-    if (
-      item?.visibility === 'list' &&
-      typeof item.slug === 'string' &&
-      item.slug.trim()
-    ) {
-      const label =
-        typeof item.display_name === 'string' && item.display_name.trim();
-      choices.set(item.slug, {
-        slug: item.slug,
-        display_name: label || item.slug,
-      });
-    }
-  }
-  return [...choices.values()];
-}
-
 export async function getModel(selection: Selection, signal?: AbortSignal) {
   const session = await readSession(selection?.ticket);
   const model = selection.model;
@@ -90,7 +61,9 @@ export async function getModel(selection: Selection, signal?: AbortSignal) {
     );
 
   const client = new OpenAI({
-    apiKey: session.access,
+    // The SDK handles authorization in-process. No developer API key.
+    apiKey: 'session-proxy',
+    fetch: connection(session).proxy(),
     baseURL,
     organization: null,
     project: null,

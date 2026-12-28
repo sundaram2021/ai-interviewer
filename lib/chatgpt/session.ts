@@ -1,97 +1,127 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
-import { cookies } from 'next/headers';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EncryptJWT, jwtDecrypt } from 'jose';
+import { cookies, headers } from 'next/headers';
+import type { StoredSession } from '@opencoredev/loginwithchatgpt-server';
 
 export class PlanError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
+  constructor(
+    message: string,
+    public status = 400
+  ) {
     super(message);
-    this.status = status;
   }
 }
-
 export const expired = () =>
   new PlanError('Your ChatGPT session ended. Sign in again.', 401);
 export const random = () => randomBytes(32).toString('base64url');
-export const digest = (value: string) =>
+const digest = (value: string) =>
   createHash('sha256').update(value).digest('base64url');
-export const appName = 'AI Interviewer';
-export const origin = process.env.CHATGPT_ORIGIN?.replace(/\/$/, '') || '';
-const cookieName = (id: string) =>
-  (origin.startsWith('https:') ? '__Host-' : '') + 'interviewer-' + id;
+export const appId = 'ai-interviewer';
 
+export function sameSite(h: Headers) {
+  const origin = h.get('origin');
+  const host = h.get('host');
+  const local = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(
+    host || ''
+  );
+  if (
+    !host ||
+    !origin ||
+    (origin !== 'https://' + host && !(local && origin === 'http://' + host)) ||
+    (h.has('sec-fetch-site') && h.get('sec-fetch-site') !== 'same-origin')
+  ) {
+    throw new PlanError('Please sign in from this site.', 403);
+  }
+  return origin;
+}
+
+let secret: string | undefined;
+export function serverSecret() {
+  if (!secret) {
+    const configured =
+      process.env.LWC_SECRET || process.env.CHATGPT_SESSION_SECRET;
+    secret =
+      configured && configured.length >= 32
+        ? configured
+        : readFileSync(
+            join(process.cwd(), '.chatgpt-session-key'),
+            'utf8'
+          ).trim();
+  }
+  return secret;
+}
 function key() {
-  const secret = process.env.CHATGPT_SESSION_SECRET;
-  if (!secret || secret.length < 32)
-    throw new PlanError('ChatGPT sign-in needs server configuration.', 503);
-  return createHash('sha256').update(secret).digest();
+  return createHash('sha256')
+    .update('tab:' + appId + ':' + serverSecret())
+    .digest();
 }
 
 export type Session = {
-  allowed?: string[];
-  access: string;
-  refresh?: string;
-  clientId: string;
-  subject: string;
-  expires: number;
+  sdkCookie: string;
+  record: StoredSession;
   end: number;
+  allowed?: string[];
 };
 
-// Neither half authenticates a request alone. The encrypted half lives only
-// in the initiating tab's memory. Each tab gets a distinct HttpOnly binding.
-export async function seal(
-  id: string,
-  kind: 'login' | 'session',
-  data: JWTPayload,
-  end: number,
-  rotate = true
-) {
+function cookieName(id: string, origin: string) {
+  return (origin.startsWith('https:') ? '__Host-' : '') + appId + '-' + id;
+}
+
+// One sealed SDK record per tab, plus an independent HttpOnly browser binding.
+// A request can land on any worker of this build. No shared account store.
+export async function seal(id: string, session: Session, rotate = true) {
+  const origin = sameSite(await headers());
   const jar = await cookies();
-  const binding = rotate ? random() : jar.get(cookieName(id))?.value;
-  if (!binding) throw expired();
-  const ticket = await new EncryptJWT({ ...data, binding: digest(binding) })
+  const name = cookieName(id, origin);
+  const binding = rotate ? random() : jar.get(name)?.value;
+  if (!binding || session.record.tokensPlain) throw expired();
+  const ticket = await new EncryptJWT({ session, binding: digest(binding) })
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
-    .setIssuer(appName)
-    .setAudience(origin + '/' + kind + '/' + id)
+    .setIssuer(appId)
+    .setAudience(origin + '/' + id)
     .setIssuedAt()
-    .setExpirationTime(Math.floor(end / 1000))
+    .setExpirationTime(Math.floor(session.end / 1000))
     .encrypt(key());
   if (rotate)
-    jar.set(cookieName(id), binding, {
+    jar.set(name, binding, {
       httpOnly: true,
       secure: origin.startsWith('https:'),
       sameSite: 'strict',
       path: '/',
-      ...(kind === 'login' ? { maxAge: 600 } : {}),
+      ...(session.record.status === 'pending' ? { maxAge: 600 } : {}),
     });
   return id + '.' + ticket;
 }
 
-export async function unseal<T extends JWTPayload>(
-  ticket: string,
-  kind: 'login' | 'session'
-) {
+export async function unseal(ticket: string) {
+  const origin = sameSite(await headers());
   try {
     const id = ticket.slice(0, 43);
     if (!/^[\w-]{43}$/.test(id) || ticket[43] !== '.') throw expired();
-    const jar = await cookies();
-    const binding = jar.get(cookieName(id))?.value;
+    const binding = (await cookies()).get(cookieName(id, origin))?.value;
     if (!binding) throw expired();
-    const { payload } = await jwtDecrypt<T>(ticket.slice(44), key(), {
-      issuer: appName,
-      audience: origin + '/' + kind + '/' + id,
-      keyManagementAlgorithms: ['dir'],
-      contentEncryptionAlgorithms: ['A256GCM'],
-    });
+    const { payload } = await jwtDecrypt<{ session: Session; binding: string }>(
+      ticket.slice(44),
+      key(),
+      {
+        issuer: appId,
+        audience: origin + '/' + id,
+        keyManagementAlgorithms: ['dir'],
+        contentEncryptionAlgorithms: ['A256GCM'],
+      }
+    );
     if (payload.binding !== digest(binding)) throw expired();
-    return { id, payload };
+    return { id, session: payload.session };
   } catch {
     throw expired();
   }
 }
 
 export async function forget(id: string) {
-  (await cookies()).set(cookieName(id), '', {
+  const origin = sameSite(await headers());
+  (await cookies()).set(cookieName(id, origin), '', {
     path: '/',
     secure: origin.startsWith('https:'),
     httpOnly: true,
@@ -101,7 +131,8 @@ export async function forget(id: string) {
 }
 
 export async function readSession(ticket: string) {
-  const { payload } = await unseal<Session>(ticket, 'session');
-  if (payload.expires <= Date.now()) throw expired();
-  return payload;
+  const { session } = await unseal(ticket);
+  if (session.record.status !== 'authenticated' || !session.record.tokensCipher)
+    throw expired();
+  return session;
 }

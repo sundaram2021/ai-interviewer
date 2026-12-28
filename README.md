@@ -8,29 +8,28 @@ Use Node.js 22 or later and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm setup:chatgpt
 # Add SARVAM_API_KEY to .env.local for voice. EXA_API_KEY is optional.
-pnpm dev -H 127.0.0.1
+pnpm dev
 ```
 
 Allow microphone access. Use a browser with Web Speech support for live captions. Press **End interview** to clear the current profile and conversation and start fresh.
 
 ### ChatGPT sign-in
 
-1. Run the setup script once per installation. It adds a stable host identifier, the local address and a random server secret to `.env.local`. It preserves existing entries. Keep that file private.
-2. Open **http://127.0.0.1:3000**. The local OpenAI callback requires the numeric loopback host. If you change the port, update `CHATGPT_ORIGIN` as well.
-3. Choose **Continue with ChatGPT**, allow the sign-in window and approve plan usage with an eligible account. To reuse an issued registration on a single-user machine, set `CHATGPT_LOCAL_CLIENT_ID` from **Local sign-in details** and restart. The app never writes account identifiers to disk.
-4. Pick a model. The first visible entry in OpenAI’s account catalog is the default. The order comes from OpenAI and does not guarantee release date order. The list updates on sign-in, on return to the tab after a minute, every five minutes while visible, and on manual refresh. Models appear when OpenAI exposes them to this account through this integration.
+1. Choose **Continue with ChatGPT**. Read the consent notice before requesting a code. Only connect to a deployment you trust.
+2. Open the approval page and enter the one-time code **only on auth.openai.com**. Never share it. Keep the app tab open. Some accounts require enabling device code login in ChatGPT security settings.
+3. Choose a model. The app starts with the first visible model returned for your account. The list refreshes on sign-in, when you return after a minute, every five minutes while visible, and on demand. New models appear when the provider exposes them in this catalog.
 
-Eligible requests consume the user's ChatGPT allowance or available credits. Each model call counts, including retries. There is no developer API key fallback. Check [ChatGPT settings](https://chatgpt.com/#settings) to manage app access and limits.
+This follows [ChessGPT](https://github.com/sundaram2021/chess-gpt) and uses the third-party [OpenCore SDK](https://loginwithchatgpt.dev/docs/concepts/security) with the public Codex device flow. OpenAI may show **Codex CLI** when you approve. You authorize this server to list models and make requests using your account’s Codex allowance. This grant has no per-request spending limit. Each model call can consume quota, including retries. The app has no developer API key fallback.
+
+This integration is separate from OpenAI’s [partner website sign-in](https://developers.openai.com/siwc/website). Availability depends on the account, workspace policies and continued compatibility with the SDK. Check provider terms and usage controls before a public rollout.
 
 ### Session and deployment
 
-- Work stays in the current tab's memory. A browser-controlled confirmation may appear on reload or close after interaction. Browsers can suppress it, especially on mobile. Refresh, sign-out and tab closure clear work.
-- The sign-in window uses authorization code flow with PKCE, state and a verified OpenID Connect ID token. The tab keeps an encrypted session ticket in memory. It also requires a separate HTTP-only browser cookie. Neither alone permits generation. Access renews during active use for up to eight hours. Sign-out attempts remote revocation. Tab closure is best effort.
-- The app has no database, account store or saved conversation history. The model receives the required input on each request with `store: false` and `stream: true`. External services apply their own data policies. Keep request bodies, authorization headers, cookies and OAuth callback query strings out of logs.
-- **Hosted deployment requires OpenAI approval for both website sign-in and plan usage.** [Request access](https://openai.com/form/sign-in-with-chatgpt-interest/) and register `https://your-domain/auth/callback`. Use a dedicated HTTPS origin, a unique `CHATGPT_SESSION_SECRET` shared by that app's instances, the assigned `CHATGPT_CLIENT_ID`, and the approved `CHATGPT_PLAN_SCOPE`. If your client uses `client_secret_post`, set `CHATGPT_CLIENT_SECRET` on the server. Confirm that the partner grant supports the direct bearer-token catalog and Responses API contract before release. Local dynamic registration is restricted to loopback.
-- [OpenAI registration guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Account models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [Website sign-in](https://developers.openai.com/siwc/website)
+- No OAuth client configuration, callback URL, site address or manual key is required. Use the package scripts for development and builds. A build generates a private `.chatgpt-session-key` for the server functions. Keep it out of source control and public assets. A new build ends previous sessions unless you supply a stable, random `LWC_SECRET` unique to this app.
+- Serve over HTTPS with the original host and origin headers preserved. Local development also supports HTTP on localhost and loopback. The app verifies same-origin requests, including on Vercel previews.
+- The current tab holds the work and an encrypted session ticket in memory. Requests also require a separate HttpOnly browser cookie. No account database, browser storage or saved history is used. The session lasts at most eight hours. Sign-out disconnects this app. Reloading or closing the tab clears the work. Browsers control the reload warning and may suppress it, especially on mobile.
+- Prompts pass through the server. Model requests use `store: false`. Providers apply their own policies. Keep request bodies, codes, authorization headers and cookies out of logs. The SDK limits responses to 30 per minute per session per worker. Configure additional rate limits at the hosting layer for public deployments.
 
 ## How it works
 
@@ -48,4 +47,4 @@ pnpm build
 pnpm test
 ```
 
-The tests start a production server on loopback with simulated OAuth, GitHub, speech and Responses traffic. They check consent, account model selection, renewal, tab isolation, profile analysis, interview history, compaction and failure handling. Verify live sign-in, usage and actual voice quality with the intended accounts before publishing.
+The tests alternate requests between two production servers with simulated device approval, GitHub, speech and Responses traffic. They check consent, account model selection, renewal, tab isolation, profile analysis, interview history, compaction and failure handling. Verify live sign-in, usage and actual voice quality with the intended accounts before publishing.

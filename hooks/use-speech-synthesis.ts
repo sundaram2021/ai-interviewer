@@ -94,9 +94,8 @@ export function useSpeechSynthesis() {
           signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
-            'X-Plan-Session': await getTicket(),
           },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify({ text, ticket: await getTicket() }),
         });
 
         if (!response.ok) {

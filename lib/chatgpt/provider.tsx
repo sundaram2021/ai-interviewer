@@ -14,7 +14,8 @@ import {
   type Account,
   type Grant,
   loadModels,
-  login,
+  loginDevice,
+  type Challenge,
   request,
   SessionError,
 } from './browser';
@@ -30,7 +31,7 @@ function usePlanSession() {
   const pendingLogin = useRef<AbortController | null>(null);
   const renewing = useRef<Promise<Grant> | null>(null);
   const [account, setAccount] = useState('');
-  const [registration, setRegistration] = useState('');
+  const [challenge, show] = useState<Challenge | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [model, updateModel] = useState('');
   const selected = useRef('');
@@ -96,22 +97,29 @@ function usePlanSession() {
     setBusy(true);
     setError('');
     try {
-      const session = await login(controller.signal);
+      const session = await loginDevice(controller.signal, show);
       if (controller.signal.aborted) return;
       latest.current = 0;
       current.current = session;
       setAccount(session.account);
-      setRegistration(session.registration || '');
       await refresh();
     } catch (err) {
-      setError(message(err));
+      if (!controller.signal.aborted) setError(message(err));
     } finally {
+      show(null);
       pendingLogin.current = null;
       setBusy(false);
     }
   };
 
-  useEffect(() => () => pendingLogin.current?.abort(), []);
+  useEffect(() => {
+    const stop = () => pendingLogin.current?.abort();
+    window.addEventListener('pagehide', stop);
+    return () => {
+      stop();
+      window.removeEventListener('pagehide', stop);
+    };
+  }, []);
 
   const signOut = async () => {
     if (!window.confirm('Sign out and clear all work in this tab?')) return;
@@ -120,17 +128,16 @@ function usePlanSession() {
     setChoices([]);
     setModel('');
     setAccount('');
-    setRegistration('');
     setError('');
     reset((id) => id + 1);
     if (!session) return;
     setBusy(true);
-    const result = await request<{ revoked: boolean }>('logout', {
+    const result = await request<{ cleared: boolean }>('logout', {
       ticket: session.ticket,
     }).catch(() => null);
-    if (!result?.revoked)
+    if (!result?.cleared)
       setError(
-        'Signed out here. Check ChatGPT settings to confirm disconnection.'
+        'Session cleared in this tab. The server could not confirm sign-out.'
       );
     setBusy(false);
   };
@@ -168,7 +175,7 @@ function usePlanSession() {
   const cancel = () => pendingLogin.current?.abort();
   return {
     account,
-    registration,
+    challenge,
     cancel,
     choices,
     model,

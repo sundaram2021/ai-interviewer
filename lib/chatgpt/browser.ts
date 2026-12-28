@@ -9,7 +9,7 @@ export class SessionError extends Error {
 }
 
 export type Grant = { ticket: string; expires: number };
-export type Account = Grant & { account: string; registration?: string };
+export type Account = Grant & { account: string };
 
 export async function request<T>(
   action: string,
@@ -36,49 +36,51 @@ export function loadModels(ticket: string) {
   return request<{ models: Choice[]; ticket: string }>('models', { ticket });
 }
 
-export async function login(signal: AbortSignal) {
-  const popup = window.open(
-    'about:blank',
-    '_blank',
-    'popup,width=540,height=720'
-  );
-  if (!popup) throw new Error('Allow pop-ups to sign in with ChatGPT.');
-  popup.opener = null;
+export type Challenge = { code: string; url: string; end: number };
+type Poll = { transaction: string; interval: number };
+
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export async function loginDevice(
+  signal: AbortSignal,
+  show: (value: Challenge) => void
+) {
+  const start = await request<Challenge & Poll>('device', { consent: true });
+  let { transaction, interval } = start;
   try {
-    const { url, state, transaction } = await request<{
-      url: string;
-      state: string;
-      transaction: string;
-    }>('start');
-    const result = await new Promise<Record<string, string>>(
-      (resolve, reject) => {
-        const channel = new BroadcastChannel('chatgpt-' + state);
-        const cancel = () => {
-          channel.close();
-          window.clearTimeout(timeout);
-          signal.removeEventListener('abort', stop);
-        };
-        const timeout = window.setTimeout(() => {
-          cancel();
-          reject(new Error('Sign-in timed out. Please try again.'));
-        }, 600_000);
-        // Some providers isolate the popup, so window.closed is unreliable.
-        const stop = () => {
-          cancel();
-          reject(new Error('Sign-in cancelled.'));
-        };
-        if (signal.aborted) return stop();
-        signal.addEventListener('abort', stop, { once: true });
-        channel.onmessage = ({ data }) => {
-          if (data?.state !== state) return;
-          cancel();
-          resolve(data);
-        };
-        popup.location.replace(url);
+    signal.throwIfAborted();
+    if (new URL(start.url).origin !== 'https://auth.openai.com')
+      throw new Error('Invalid sign-in address.');
+    show({ code: start.code, url: start.url, end: start.end });
+    while (Date.now() < start.end) {
+      await wait(interval, signal);
+      const result = await request<Account | Poll>('poll', { transaction });
+      if ('ticket' in result) {
+        transaction = '';
+        if (signal.aborted)
+          void request('logout', { ticket: result.ticket }, true).catch(
+            () => {}
+          );
+        return result;
       }
-    );
-    return await request<Account>('complete', { result, transaction });
+      ({ transaction, interval } = result);
+    }
+    throw new Error('The code expired. Start sign-in again.');
   } finally {
-    if (!popup.closed) popup.close();
+    if (transaction)
+      void request('cancel', { transaction }, true).catch(() => {});
   }
 }

@@ -220,11 +220,11 @@ export function useAudioRecorder({
             }
 
             const formData = new FormData();
+            formData.set('ticket', await getTicket());
             formData.append('file', audioBlob, `audio.${extension}`);
 
             const res = await fetch('/api/speech?mode=stt', {
               method: 'POST',
-              headers: { 'X-Plan-Session': await getTicket() },
               signal: capture.signal,
               body: formData,
             });

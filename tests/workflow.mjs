@@ -39,8 +39,7 @@ export async function exercise(post, selection) {
   assert.equal((await post('speech?mode=tts', { text: 'Hi' })).status, 401);
   const audio = new FormData();
   audio.set('file', new Blob(['fixture'], { type: 'audio/webm' }), 'clip.webm');
-  const result = await post('speech?mode=stt', audio, {
-    'X-Plan-Session': selection.ticket,
-  });
+  audio.set('ticket', selection.ticket);
+  const result = await post('speech?mode=stt', audio);
   assert.equal((await result.json()).transcript, 'I built a queue.');
 }
