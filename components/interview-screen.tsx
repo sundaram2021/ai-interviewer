@@ -5,6 +5,7 @@ import { useAudioRecorder } from '@/hooks/use-audio-recorder';
 import { useSpeechRecognition } from '@/hooks/use-speech-recognition';
 import { useSpeechSynthesis } from '@/hooks/use-speech-synthesis';
 import { useInterviewSession } from '@/hooks/use-interview-session';
+import { InterviewCaptions } from './interview-captions';
 import { InterviewControls, RoomHeader } from './interview-controls';
 import { useLossWarning } from '@/lib/chatgpt/provider';
 import { MicrophoneStage, useWaveform } from './microphone-stage';
@@ -121,18 +122,17 @@ export function InterviewScreen(props: InterviewScreenProps) {
           recording={recording}
           status={status}
         />
-        <section className="captions" aria-label="Interview captions">
-          <div className="cue">
-            {turn ? `Question ${String(turn).padStart(2, '0')}` : 'Interviewer'}
-          </div>
-          <h1 key={turn} aria-live="polite">
-            {question ||
-              (session.error
-                ? 'Couldn’t start the interview.'
-                : 'Preparing your first question…')}
-          </h1>
-          <Answer text={answer} />
-        </section>
+        <InterviewCaptions
+          turn={turn}
+          question={
+            question ||
+            (session.error
+              ? 'Couldn’t start the interview.'
+              : 'Preparing your first question…')
+          }
+          answer={answer}
+          listening={recording}
+        />
         <div className="notices" role="status">
           {failure ? (
             <p className="warning">{failure}</p>
@@ -151,23 +151,6 @@ export function InterviewScreen(props: InterviewScreenProps) {
           onReset();
         }}
       />
-    </div>
-  );
-}
-
-function Answer({ text }: { text: string }) {
-  const area = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (area.current) area.current.scrollTop = area.current.scrollHeight;
-  }, [text]);
-  return (
-    <div className="answer">
-      {text && (
-        <p ref={area}>
-          <strong>You</strong>
-          {text}
-        </p>
-      )}
     </div>
   );
 }

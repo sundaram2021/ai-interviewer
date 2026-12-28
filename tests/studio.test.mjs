@@ -418,3 +418,86 @@ test('browser captions rescue an empty transcript, including words delivered on 
   assert.deepEqual(answers, ['I built a queue.']);
   await button('End interview').click();
 });
+
+test('captions keep the question and speaker visible and respect manual scrollback', async (t) => {
+  const { page, button } = await setup(t, 1366, 768);
+  const question =
+    'What specific frustration in your coding workflow led you to build a lighter editor?';
+  await page.route('**/api/interview', async (route) => {
+    const res = await route.fetch();
+    return route.fulfill({
+      response: res,
+      json: { ...(await res.json()), content: question },
+    });
+  });
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      start() {
+        window.caption = (text) =>
+          this.onresult({
+            results: [{ isFinal: false, 0: { transcript: text } }],
+          });
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {}
+    };
+  });
+  await button('Start interview').click();
+  await page.getByText('Listening', { exact: true }).waitFor();
+  const transcript = page.getByRole('region', {
+    name: 'Your answer transcript',
+  });
+  const label = page
+    .getByText('Your answer', { exact: false })
+    .filter({ has: page.locator('.caption-live') });
+  const answer = 'Running several tools at once slowed my editor down. '.repeat(
+    12
+  );
+  const next = 'I measured memory usage before writing a prototype. '.repeat(4);
+  await page.evaluate((text) => window.caption(text), answer);
+  await label.waitFor();
+  const atEnd = () =>
+    page.waitForFunction(() => {
+      const el = document.querySelector('.transcript');
+      return (
+        el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 3
+      );
+    });
+  await atEnd();
+  const pos = await label.boundingBox();
+  await transcript.evaluate((el) => (el.scrollTop = 0));
+  await page.locator('.transcript[data-newer]').waitFor();
+  await page.evaluate((text) => window.caption(text), answer + next);
+  await page.waitForFunction(
+    (text) => document.querySelector('.transcript').textContent === text,
+    (answer + next).trim()
+  );
+  assert.equal(await transcript.evaluate((el) => el.scrollTop), 0);
+  assert.deepEqual(await label.boundingBox(), pos);
+  await transcript.focus();
+  await page.keyboard.press('End');
+  await atEnd();
+  for (const [width, height] of [
+    [390, 844],
+    [320, 650],
+    [1366, 768],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await atEnd();
+    const title = page.getByRole('heading', { name: question });
+    assert.ok(await title.evaluate((el) => el.scrollHeight <= el.clientHeight));
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth
+      )
+    );
+    assert.ok(
+      await button('End interview').evaluate(
+        (el) => el.getBoundingClientRect().bottom <= innerHeight
+      )
+    );
+  }
+  await button('End interview').click();
+});
