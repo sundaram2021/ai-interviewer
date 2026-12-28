@@ -1,3 +1,4 @@
+import { usePlan } from '@/lib/chatgpt/provider';
 import { useCallback, useRef, useState } from 'react';
 
 type ProgressHandler = (partial: string) => void;
@@ -11,8 +12,10 @@ function wordsAt(text: string, ratio: number) {
 }
 
 export function useSpeechSynthesis() {
+  const { getTicket } = usePlan();
   const [isPlaying, setIsPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playbackIdRef = useRef(0);
   const progressTimerRef = useRef<number | null>(null);
@@ -26,6 +29,7 @@ export function useSpeechSynthesis() {
 
   const stop = useCallback(() => {
     playbackIdRef.current += 1;
+    requestRef.current?.abort();
     clearProgressTimer();
     if (audioRef.current) {
       audioRef.current.pause();
@@ -79,12 +83,19 @@ export function useSpeechSynthesis() {
     async (text: string, onProgress?: ProgressHandler): Promise<void> => {
       stop();
       const playbackId = playbackIdRef.current;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      setIsPlaying(true);
       setError(null);
 
       try {
         const response = await fetch('/api/speech?mode=tts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Plan-Session': await getTicket(),
+          },
           body: JSON.stringify({ text }),
         });
 
@@ -149,7 +160,7 @@ export function useSpeechSynthesis() {
         await speakWithBrowserVoice(text, onProgress);
       }
     },
-    [clearProgressTimer, speakWithBrowserVoice, stop]
+    [clearProgressTimer, speakWithBrowserVoice, stop, getTicket]
   );
 
   return {

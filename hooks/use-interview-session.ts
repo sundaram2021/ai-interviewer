@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { normalizeContext } from '@/lib/context';
-import { saveSession } from '@/lib/interview-session';
+import { emptyContext, normalizeContext } from '@/lib/context';
+import { usePlan } from '@/lib/chatgpt/provider';
 import type {
   ChatMessage,
   InterviewContext,
@@ -14,7 +14,6 @@ interface Options {
   profile: string;
   candidateName: string;
   targetRole: string;
-  initialContext: InterviewContext;
 }
 
 export function useInterviewSession({
@@ -22,50 +21,27 @@ export function useInterviewSession({
   profile,
   candidateName,
   targetRole,
-  initialContext,
 }: Options) {
-  const [context, setContextState] = useState<InterviewContext>(() =>
-    normalizeContext(initialContext)
-  );
-  const contextRef = useRef(context);
+  const { select } = usePlan();
+  const contextRef = useRef<InterviewContext>(emptyContext());
+  const abort = useRef<AbortController | null>(null);
   const [compacted, setCompacted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const setContext = useCallback(
-    (next: InterviewContext) => {
-      contextRef.current = next;
-      if (!mountedRef.current) return;
-      setContextState(next);
-      saveSession({
-        version: 1,
-        userId,
-        profile,
-        candidateName,
-        targetRole,
-        context: next,
-        updatedAt: Date.now(),
-      });
-    },
-    [userId, profile, candidateName, targetRole]
-  );
+  useEffect(() => () => abort.current?.abort(), []);
 
   const send = useCallback(
     async (messages: ChatMessage[]) => {
       setError('');
       try {
+        const controller = new AbortController();
+        abort.current = controller;
         const response = await fetch('/api/interview', {
+          signal: controller.signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            selection: await select(),
             userId,
             profile,
             candidateName,
@@ -82,7 +58,7 @@ export function useInterviewSession({
         }
 
         const next = normalizeContext(data.context);
-        setContext(next);
+        contextRef.current = next;
         setCompacted(Boolean(data.compacted));
         return {
           content: typeof data.content === 'string' ? data.content : '',
@@ -97,18 +73,15 @@ export function useInterviewSession({
         return null;
       }
     },
-    [userId, profile, candidateName, targetRole, setContext]
+    [userId, profile, candidateName, targetRole, select]
   );
 
-  const append = useCallback(
-    (messages: ChatMessage[]) => {
-      setContext({
-        ...contextRef.current,
-        messages: [...contextRef.current.messages, ...messages],
-      });
-    },
-    [setContext]
-  );
+  const append = useCallback((messages: ChatMessage[]) => {
+    contextRef.current = {
+      ...contextRef.current,
+      messages: [...contextRef.current.messages, ...messages],
+    };
+  }, []);
 
   const ask = useCallback(
     async (messages: ChatMessage[]) => {
@@ -122,5 +95,5 @@ export function useInterviewSession({
     [send]
   );
 
-  return { context, contextRef, ask, append, compacted, loading, error };
+  return { contextRef, ask, append, compacted, loading, error };
 }

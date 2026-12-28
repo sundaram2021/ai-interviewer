@@ -9,14 +9,12 @@ import { useInterviewStart } from '@/hooks/use-interview-start';
 import { EndInterview } from './end-interview';
 import { InterviewControls } from './interview-controls';
 import { InterviewStatus } from './interview-status';
-import type { InterviewContext } from '@/lib/types';
 
 interface InterviewScreenProps {
   userId: string;
   profile: string;
   candidateName: string;
   targetRole: string;
-  initialContext: InterviewContext;
   onReset: () => void;
 }
 
@@ -25,7 +23,6 @@ export function InterviewScreen({
   profile,
   candidateName,
   targetRole,
-  initialContext,
   onReset,
 }: InterviewScreenProps) {
   const {
@@ -40,7 +37,6 @@ export function InterviewScreen({
     profile,
     candidateName,
     targetRole,
-    initialContext,
   });
   const lastSpeechAtRef = useRef(0);
   const noteSpeechActivity = useCallback(() => {
@@ -61,11 +57,10 @@ export function InterviewScreen({
   const [interviewerCaption, setInterviewerCaption] = useState('');
   const { start: startLiveTranscript, stop: stopLiveTranscript } =
     useSpeechRecognition(setUserCaption, noteSpeechActivity);
-  const [hasHistory] = useState(() => initialContext.messages.length > 0);
+
   const activeRef = useRef(false);
   const listeningRef = useRef(false);
   const listenRef = useRef<() => Promise<void>>(async () => {});
-  const runIdRef = useRef(0);
 
   const scheduleListening = useCallback(() => {
     window.setTimeout(() => {
@@ -73,11 +68,30 @@ export function InterviewScreen({
     }, 300);
   }, []);
 
+  const submit = useCallback(
+    async (answer: string) => {
+      const reply = await ask(
+        answer
+          ? [...contextRef.current.messages, { role: 'user', content: answer }]
+          : []
+      );
+      if (!activeRef.current || !reply?.content) return;
+      append([{ role: 'assistant', content: reply.content }]);
+      setUserCaption('');
+      setInterviewerCaption('');
+      await speak(reply.content, setInterviewerCaption);
+      if (activeRef.current) {
+        setInterviewerCaption(reply.content);
+        scheduleListening();
+      }
+    },
+    [ask, append, contextRef, speak, scheduleListening]
+  );
+
   const listenForAnswer = useCallback(async () => {
     if (!activeRef.current || listeningRef.current) return;
 
     listeningRef.current = true;
-    setInterviewerCaption('');
     setUserCaption('');
     startLiveTranscript();
     let combined = '';
@@ -85,6 +99,11 @@ export function InterviewScreen({
     let segments = 0;
     do {
       const part = await startRecording({ autoStopOnSilence: true });
+      if (part === null) {
+        stopLiveTranscript();
+        listeningRef.current = false;
+        return;
+      }
       segments += 1;
       combined = `${combined} ${part}`.trim();
       const reachedMax = hitMaxRef.current;
@@ -109,27 +128,12 @@ export function InterviewScreen({
     }
 
     setUserCaption(answer);
-    const reply = await ask([
-      ...contextRef.current.messages,
-      { role: 'user', content: answer },
-    ]);
-    if (!activeRef.current || !reply?.content) return;
-
-    append([{ role: 'assistant', content: reply.content }]);
-    setUserCaption('');
-    setInterviewerCaption('');
-    await speak(reply.content, setInterviewerCaption);
-    setInterviewerCaption(reply.content);
-
-    if (activeRef.current) scheduleListening();
+    await submit(answer);
   }, [
-    append,
-    ask,
-    contextRef,
+    submit,
     hadSpeechRef,
     hitMaxRef,
     scheduleListening,
-    speak,
     startLiveTranscript,
     startRecording,
     stopLiveTranscript,
@@ -140,19 +144,12 @@ export function InterviewScreen({
   }, [listenForAnswer]);
 
   useInterviewStart({
-    hasHistory,
     activeRef,
-    runIdRef,
     listeningRef,
-    ask,
-    append,
-    speak,
-    scheduleListening,
+    submit,
     stopLiveTranscript,
     stopSpeech: stop,
     cancelRecording,
-    setUserCaption,
-    setInterviewerCaption,
   });
 
   const handleEndInterview = () => {
@@ -169,7 +166,7 @@ export function InterviewScreen({
   };
 
   return (
-    <div className="flex h-[72vh] w-full max-w-4xl flex-col items-center justify-between px-4 py-6">
+    <div className="flex min-h-80 sm:min-h-[60dvh] w-full max-w-4xl flex-col items-center justify-between px-4 py-6">
       <InterviewStatus
         loading={loading}
         isRecording={isRecording}
@@ -181,7 +178,19 @@ export function InterviewScreen({
         sessionError={sessionError}
       />
 
+      {sessionError && (
+        <button
+          type="button"
+          className="mt-2 rounded-xl border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800"
+          disabled={loading}
+          onClick={() => void submit(userCaption)}
+        >
+          Retry this turn
+        </button>
+      )}
+
       <InterviewControls
+        needsRetry={Boolean(sessionError)}
         isRecording={isRecording}
         isPlaying={isPlaying}
         loading={loading}

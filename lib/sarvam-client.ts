@@ -30,7 +30,8 @@ function normalizeMimeType(mimeType: string) {
 export async function transcribeAudio(
   audioBuffer: Buffer,
   mimeType = 'audio/webm',
-  filename = 'audio.webm'
+  filename = 'audio.webm',
+  signal?: AbortSignal
 ) {
   if (!SARVAM_API_KEY) {
     throw new Error('Missing SARVAM_API_KEY');
@@ -48,38 +49,37 @@ export async function transcribeAudio(
 
   const response = await fetch('https://api.sarvam.ai/speech-to-text', {
     method: 'POST',
+    signal: AbortSignal.any([
+      ...(signal ? [signal] : []),
+      AbortSignal.timeout(30_000),
+    ]),
+    redirect: 'error',
+    cache: 'no-store',
     headers: {
       'api-subscription-key': SARVAM_API_KEY,
     },
     body: formData,
   });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    let message = errText;
-    try {
-      const parsed = JSON.parse(errText) as {
-        error?: { message?: string };
-        detail?: string;
-      };
-      message = parsed.error?.message || parsed.detail || errText;
-    } catch {
-      // Keep the raw response when it is not JSON.
-    }
-    throw new Error(`Speech-to-text failed: ${message}`);
-  }
+  if (!response.ok) throw new Error('Speech service unavailable');
 
   const data = await response.json();
   return (data.transcript || data.text || '').trim();
 }
 
-export async function synthesizeSpeech(text: string) {
+export async function synthesizeSpeech(text: string, signal?: AbortSignal) {
   if (!SARVAM_API_KEY) {
     throw new Error('Missing SARVAM_API_KEY');
   }
 
   const response = await fetch('https://api.sarvam.ai/text-to-speech', {
     method: 'POST',
+    signal: AbortSignal.any([
+      ...(signal ? [signal] : []),
+      AbortSignal.timeout(30_000),
+    ]),
+    redirect: 'error',
+    cache: 'no-store',
     headers: {
       'api-subscription-key': SARVAM_API_KEY,
       'Content-Type': 'application/json',
@@ -91,10 +91,7 @@ export async function synthesizeSpeech(text: string) {
     }),
   });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Sarvam TTS failed: ${response.status} - ${errText}`);
-  }
+  if (!response.ok) throw new Error('Speech service unavailable');
 
   const data = (await response.json()) as SarvamTtsResponse;
   const audio = firstAudioFromResponse(data);

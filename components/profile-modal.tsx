@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useLossWarning, usePlan } from '@/lib/chatgpt/provider';
+import { PlanControls } from './plan-controls';
 import { Loader2 } from 'lucide-react';
 
 interface ProfileModalProps {
@@ -22,18 +24,26 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const { account, model, select } = usePlan();
+  useLossWarning(Boolean(role || githubUrl));
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!model || loading) return;
     if (!role.trim() || !githubUrl.trim()) {
       setError('Please provide a target role and a GitHub username or URL.');
       return;
     }
 
+    // Download the voice controls while the profile request is in flight.
+    void import('./interview-screen').catch(() => {});
     setLoading(true);
     setError('');
 
     try {
+      const selection = await select();
       const formData = new FormData();
+      formData.append('ticket', selection.ticket);
+      formData.append('model', selection.model);
       formData.append('role', role.trim());
       formData.append('githubUrl', githubUrl.trim());
 
@@ -60,7 +70,7 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
 
   return (
     <div className="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-md z-50 p-4">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md max-h-full overflow-y-auto p-6 shadow-2xl">
         <h2 className="text-xl font-medium text-zinc-100 mb-2">
           Set Up the Interview
         </h2>
@@ -71,7 +81,10 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+            <label
+              htmlFor="role"
+              className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2"
+            >
               Target role
             </label>
             <input
@@ -79,13 +92,19 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
               required
               placeholder="e.g. Senior Backend Engineer"
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-3 px-4 text-sm text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-700"
+              id="role"
+              autoComplete="off"
+              disabled={loading}
               value={role}
               onChange={(e) => setRole(e.target.value)}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+            <label
+              htmlFor="githubUrl"
+              className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2"
+            >
               Candidate GitHub
             </label>
             <div className="relative">
@@ -106,30 +125,40 @@ export function ProfileModal({ onComplete }: ProfileModalProps) {
                 required
                 placeholder="username or https://github.com/username"
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-3 pl-11 pr-4 text-sm text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-700"
+                id="githubUrl"
+                autoComplete="off"
+                disabled={loading}
                 value={githubUrl}
                 onChange={(e) => setGithubUrl(e.target.value)}
               />
             </div>
           </div>
 
+          <PlanControls disabled={loading} />
+          <p className="text-xs leading-5 text-zinc-400">
+            Questions and profile analysis use your ChatGPT plan. Sarvam handles
+            voice. {account && 'Refreshing clears this session.'}
+          </p>
           {error && (
             <p className="text-sm text-amber-500 font-medium">{error}</p>
           )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-zinc-100 hover:bg-zinc-200 text-zinc-950 font-medium py-3 rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {loading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Preparing Interview...
-              </>
-            ) : (
-              'Start Interview'
-            )}
-          </button>
+          {account && (
+            <button
+              type="submit"
+              disabled={loading || !model}
+              className="w-full bg-zinc-100 hover:bg-zinc-200 text-zinc-950 font-medium py-3 rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Preparing Interview...
+                </>
+              ) : (
+                'Start Interview'
+              )}
+            </button>
+          )}
         </form>
       </div>
     </div>

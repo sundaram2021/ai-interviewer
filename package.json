@@ -3,6 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
+    "setup:chatgpt": "node scripts/setup-chatgpt.mjs",
+    "test": "node --test tests/plan.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -11,11 +13,11 @@
     "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx}\""
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.91",
-    "ai": "^7.0.156",
     "exa-js": "^2.13.0",
+    "jose": "^6.3.1",
     "lucide-react": "^1.17.0",
     "next": "16.2.7",
+    "openai": "^7.82.1",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },

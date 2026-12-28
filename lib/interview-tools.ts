@@ -1,41 +1,73 @@
-import { jsonSchema, tool } from 'ai';
+import type { ResponseInput, Tool } from 'openai/resources/responses/responses';
+import type { Generate } from './chatgpt/model';
 import { searchWeb } from './exa-client';
 
-const MAX_QUERY_CHARS = 300;
-
-function formatResults(results: Awaited<ReturnType<typeof searchWeb>>): string {
-  if (results.length === 0) return 'No search results found.';
-  return results
-    .map((result, index) => {
-      const text = result.text.replace(/\s+/g, ' ').trim().slice(0, 1_200);
-      return `${index + 1}. ${result.title}\n${result.url}\n${text}`;
-    })
-    .join('\n\n');
-}
-
-export const searchWebTool = tool({
-  description:
-    'Search the public web for current, specific facts that would improve an interview question. Use sparingly and never for general knowledge.',
-  inputSchema: jsonSchema<{ query: string }>({
-    type: 'object',
-    properties: {
-      query: {
-        type: 'string',
-        description: 'A focused search query, at most a few words.',
+const search: Tool = {
+  type: 'namespace',
+  name: 'research',
+  description: 'Check current facts before asking the candidate a question.',
+  tools: [
+    {
+      type: 'function',
+      name: 'search_web',
+      strict: true,
+      description:
+        'Look up a specific current fact. Never include personal information.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string' } },
+        required: ['query'],
+        additionalProperties: false,
       },
     },
-    required: ['query'],
-    additionalProperties: false,
-  }),
-  async execute({ query }) {
-    const clean = query.replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY_CHARS);
-    if (!clean) return 'No search query provided.';
-    try {
-      const results = await searchWeb(clean);
-      return formatResults(results);
-    } catch (error) {
-      console.error('Interview web search failed:', error);
-      return 'Search is unavailable right now. Ask the question without it.';
+  ],
+};
+
+async function lookup(args: string) {
+  try {
+    const query = JSON.parse(args).query;
+    if (typeof query === 'string' && query.trim()) {
+      const results = await searchWeb(query.trim().slice(0, 300));
+      return (
+        results
+          .map((result) => result.title + '\n' + result.text.slice(0, 1200))
+          .join('\n\n') || 'No results.'
+      );
     }
-  },
-});
+  } catch {
+    /* A failed search should not interrupt the interview. */
+  }
+  return 'Search unavailable. Ask a question without it.';
+}
+
+export async function interviewReply(
+  generate: Generate,
+  instructions: string,
+  input: ResponseInput
+) {
+  if (!process.env.EXA_API_KEY)
+    return generate(instructions + '\nSearch is unavailable.', input);
+  const first = await generate(instructions, input, [search]);
+  if (!first.calls.length) return first;
+  const call = first.calls.find((item) => item.name === 'search_web');
+  const result = call ? await lookup(call.arguments) : 'Search unavailable.';
+  // Supply every tool result, execute at most one lookup and disable further calls.
+  return generate(
+    instructions + '\nAsk one spoken question now. Do not search again.',
+    [
+      ...input,
+      ...first.calls.map(({ name, namespace, arguments: args, call_id }) => ({
+        type: 'function_call' as const,
+        name,
+        namespace,
+        arguments: args,
+        call_id,
+      })),
+      ...first.calls.map((item) => ({
+        type: 'function_call_output' as const,
+        call_id: item.call_id,
+        output: item === call ? result : 'One search per turn.',
+      })),
+    ]
+  );
+}

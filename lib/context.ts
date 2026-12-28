@@ -12,7 +12,6 @@ export const STARTER_MESSAGE: ChatMessage = {
 export function emptyContext(): InterviewContext {
   return {
     summary: null,
-    nativeBlock: null,
     messages: [],
     baseline: null,
     lastCompactAttemptCount: null,
@@ -62,10 +61,6 @@ export function normalizeContext(value: unknown): InterviewContext {
     summary:
       typeof context.summary === 'string'
         ? context.summary.slice(0, MAX_SUMMARY_CHARS)
-        : null,
-    nativeBlock:
-      context.nativeBlock && typeof context.nativeBlock === 'object'
-        ? context.nativeBlock
         : null,
     messages,
     baseline: normalizeBaseline(context.baseline),

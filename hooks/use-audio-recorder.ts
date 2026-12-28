@@ -1,3 +1,4 @@
+import { usePlan } from '@/lib/chatgpt/provider';
 import { useCallback, useRef, useState, type MutableRefObject } from 'react';
 
 type StartRecordingOptions = {
@@ -34,6 +35,7 @@ function extensionForMimeType(mimeType: string) {
 export function useAudioRecorder({
   lastSpeechAtRef,
 }: AudioRecorderOptions = {}) {
+  const { getTicket } = usePlan();
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,8 +44,11 @@ export function useAudioRecorder({
   const audioContextRef = useRef<AudioContext | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
   const maxRecordingTimerRef = useRef<number | null>(null);
-  const stopPromiseRef = useRef<Promise<string> | null>(null);
-  const resolveStopRef = useRef<((transcript: string) => void) | null>(null);
+  const stopPromiseRef = useRef<Promise<string | null> | null>(null);
+  const resolveStopRef = useRef<((transcript: string | null) => void) | null>(
+    null
+  );
+  const captureRef = useRef<AbortController | null>(null);
   const hitMaxRef = useRef(false);
   const hadSpeechRef = useRef(false);
 
@@ -73,7 +78,7 @@ export function useAudioRecorder({
     }
   }, []);
 
-  const stopRecording = useCallback((): Promise<string> => {
+  const stopRecording = useCallback((): Promise<string | null> => {
     if (!mediaRecorderRef.current) {
       return Promise.resolve('');
     }
@@ -84,7 +89,7 @@ export function useAudioRecorder({
 
     const promise =
       stopPromiseRef.current ||
-      new Promise<string>((resolve) => {
+      new Promise<string | null>((resolve) => {
         resolveStopRef.current = resolve;
       });
     stopPromiseRef.current = promise;
@@ -158,21 +163,27 @@ export function useAudioRecorder({
 
   const startRecording = useCallback(
     async (options: StartRecordingOptions = {}) => {
+      if (stopPromiseRef.current) return stopPromiseRef.current;
+      const capture = new AbortController();
+      captureRef.current?.abort();
+      captureRef.current = capture;
+      let stream: MediaStream | undefined;
       try {
         setError(null);
-        if (mediaRecorderRef.current?.state === 'recording') {
-          return stopPromiseRef.current || Promise.resolve('');
-        }
 
         hitMaxRef.current = false;
         hadSpeechRef.current = false;
-        const stream = await navigator.mediaDevices.getUserMedia({
+        stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
           },
         });
+        if (capture.signal.aborted) {
+          stream.getTracks().forEach((track) => track.stop());
+          return null;
+        }
         const mimeType = getSupportedAudioMimeType();
         const mediaRecorder = new MediaRecorder(
           stream,
@@ -180,15 +191,17 @@ export function useAudioRecorder({
         );
         mediaRecorderRef.current = mediaRecorder;
         chunksRef.current = [];
-        stopPromiseRef.current = new Promise<string>((resolve) => {
+        stopPromiseRef.current = new Promise<string | null>((resolve) => {
           resolveStopRef.current = resolve;
         });
 
         mediaRecorder.ondataavailable = (e) => {
-          if (e.data.size > 0) chunksRef.current.push(e.data);
+          if (!capture.signal.aborted && e.data.size > 0)
+            chunksRef.current.push(e.data);
         };
 
-        mediaRecorderRef.current.onstop = async () => {
+        mediaRecorder.onstop = async () => {
+          if (capture.signal.aborted) return;
           const mimeType = normalizeMimeType(
             mediaRecorderRef.current?.mimeType || 'audio/webm'
           );
@@ -211,6 +224,8 @@ export function useAudioRecorder({
 
             const res = await fetch('/api/speech?mode=stt', {
               method: 'POST',
+              headers: { 'X-Plan-Session': await getTicket() },
+              signal: capture.signal,
               body: formData,
             });
 
@@ -221,20 +236,24 @@ export function useAudioRecorder({
               throw new Error(data?.error || 'Speech-to-text request failed.');
             }
             const data = await res.json();
+            if (capture.signal.aborted) return;
             setError(null);
             resolveStopRef.current?.(data.transcript || '');
           } catch (error) {
-            console.error('Transcription failed:', error);
+            if (capture.signal.aborted) return;
             setError(
               error instanceof Error
                 ? error.message
                 : 'Speech-to-text request failed.'
             );
-            resolveStopRef.current?.('');
+            resolveStopRef.current?.(null);
           } finally {
-            setIsTranscribing(false);
-            stopPromiseRef.current = null;
-            resolveStopRef.current = null;
+            if (!capture.signal.aborted) {
+              setIsTranscribing(false);
+              chunksRef.current = [];
+              stopPromiseRef.current = null;
+              resolveStopRef.current = null;
+            }
           }
         };
 
@@ -251,13 +270,21 @@ export function useAudioRecorder({
         }
 
         return stopPromiseRef.current;
-      } catch (err) {
-        console.error('Error accessing microphone:', err);
-        alert('Could not access microphone. Please check permissions.');
-        return '';
+      } catch {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (capture.signal.aborted) return null;
+        capture.abort();
+        clearRecordingTimers();
+        closeAudioContext();
+        stopPromiseRef.current = null;
+        resolveStopRef.current = null;
+        setIsRecording(false);
+        setError('Allow microphone access, then tap your mic to retry.');
+        return null;
       }
     },
     [
+      getTicket,
       clearRecordingTimers,
       closeAudioContext,
       startSilenceDetection,
@@ -267,6 +294,7 @@ export function useAudioRecorder({
   );
 
   const cancelRecording = useCallback(() => {
+    captureRef.current?.abort();
     if (
       mediaRecorderRef.current &&
       mediaRecorderRef.current.state !== 'inactive'
@@ -280,7 +308,7 @@ export function useAudioRecorder({
     chunksRef.current = [];
     setIsRecording(false);
     setIsTranscribing(false);
-    resolveStopRef.current?.('');
+    resolveStopRef.current?.(null);
     resolveStopRef.current = null;
     stopPromiseRef.current = null;
   }, [clearRecordingTimers, closeAudioContext, stopStreamTracks]);

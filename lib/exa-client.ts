@@ -31,18 +31,17 @@ export async function searchWeb(query: string): Promise<WebSearchResult[]> {
 }
 
 export async function scrapeGithubProfile(githubUrl: string) {
+  if (!process.env.EXA_API_KEY) return { profileText: '', readmeText: '' };
   try {
     const exa = getExa();
-    const response = await exa.getContents([githubUrl], {
-      text: { maxCharacters: 5000 },
-    });
-
+    const [response, searchResponse] = await Promise.all([
+      exa.getContents([githubUrl], { text: { maxCharacters: 5000 } }),
+      exa.search(`${githubUrl} README`, {
+        numResults: 3,
+        useAutoprompt: false,
+      }),
+    ]);
     const pageContent = response.results?.[0]?.text || '';
-
-    const searchResponse = await exa.search(`${githubUrl} README`, {
-      numResults: 3,
-      useAutoprompt: false,
-    });
 
     const readmeUrls = searchResponse.results.map((r) => r.url);
     let readmeContent = '';
@@ -58,8 +57,7 @@ export async function scrapeGithubProfile(githubUrl: string) {
       profileText: pageContent,
       readmeText: readmeContent,
     };
-  } catch (error) {
-    console.error('Error scraping GitHub via Exa:', error);
+  } catch {
     return { profileText: '', readmeText: '' };
   }
 }
